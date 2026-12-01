@@ -53,9 +53,50 @@
       </div>
     </div>
 
+    <!-- 담당자 역할 1줄 가이드 & 원클릭 예시 칩 바 (방식 1: 클릭 시 입력창 채우기 / Shift+클릭 즉시 전송) -->
+    <div v-if="consoleData.agent && (consoleData.agent.role || quickPrompts.length > 0)" class="agent-guide-bar">
+      <div class="agent-guide-head">
+        <span class="guide-agent-name">{{ consoleData.agent.name || consoleData.agent.id }}</span>
+        <span v-if="consoleData.agent.role" class="guide-agent-role">— {{ consoleData.agent.role }}</span>
+      </div>
+      <div v-if="quickPrompts.length > 0" class="quick-chips">
+        <button
+          v-for="(q, idx) in quickPrompts"
+          :key="idx"
+          type="button"
+          class="quick-chip"
+          :disabled="isBusy"
+          title="클릭: 입력창에 채우기 / Shift+클릭: 바로 실행"
+          @click="applyQuickPrompt(q, $event)"
+        >
+          {{ q }}
+        </button>
+      </div>
+    </div>
+
+    <!-- 입력 내용 기반 담당자 자동 추천 배너 -->
+    <div v-if="recommendedMatch && !isBusy" class="route-recommend-bar">
+      <div class="route-info">
+        <span class="route-badge">추천 담당자</span>
+        <span class="route-target">{{ recommendedMatch.agent.name || recommendedMatch.agent.id }}</span>
+        <span v-if="recommendedMatch.matchedKeywords.length > 0" class="route-reason">
+          ({{ recommendedMatch.matchedKeywords.join(', ') }})
+        </span>
+      </div>
+      <div class="route-actions">
+        <button type="button" class="route-btn" @click="moveToRecommendedAgent(false)">
+          담당자로 이동
+        </button>
+        <button type="button" class="route-btn is-primary" @click="moveToRecommendedAgent(true)">
+          바로 전달
+        </button>
+      </div>
+    </div>
+
     <!-- 프롬프트 입력창 & 실행 버튼 -->
     <div class="input-wrap">
       <textarea
+        ref="promptTextareaRef"
         v-model="promptDraft"
         class="prompt-textarea"
         :disabled="isBusy"
@@ -80,7 +121,7 @@
             </button>
           </div>
           <span v-else class="hint-text">
-            대상: {{ consoleData.agent.id }}
+            대상: {{ consoleData.agent.name || consoleData.agent.id }}
             <template v-if="consoleData.agent.convId && !consoleData.promptPrefs.createNewSession">
               ({{ consoleData.agent.convId.slice(0, 8) }})
             </template>
@@ -123,8 +164,9 @@
 </template>
 
 <script setup>
-import { ref, computed } from 'vue';
+import { ref, computed, watch, nextTick } from 'vue';
 import { makeErrorKey, translateErrorByRules } from '@/utils/errorHints';
+import { recommendAgentForPrompt } from '../../shared/teamBuilder.mjs';
 
 const props = defineProps({
   consoleData: {
@@ -136,6 +178,49 @@ const props = defineProps({
 const emit = defineEmits(['action']);
 
 const promptDraft = ref('');
+const promptTextareaRef = ref(null);
+
+const quickPrompts = computed(() => {
+  const list = props.consoleData && props.consoleData.agent && props.consoleData.agent.quickPrompts;
+  return Array.isArray(list) ? list.filter(Boolean).slice(0, 5) : [];
+});
+
+const recommendedMatch = computed(() => {
+  const agents = (props.consoleData && props.consoleData.agents) || [];
+  const curId = (props.consoleData && props.consoleData.agent && props.consoleData.agent.id) || '';
+  return recommendAgentForPrompt(promptDraft.value, agents, curId);
+});
+
+watch(
+  () => props.consoleData && props.consoleData.pendingPromptDraft && props.consoleData.pendingPromptDraft.nonce,
+  () => {
+    const pending = props.consoleData && props.consoleData.pendingPromptDraft;
+    const curId = props.consoleData && props.consoleData.agent && props.consoleData.agent.id;
+    if (!pending || !pending.text || pending.agentId !== curId) return;
+    promptDraft.value = pending.text;
+    nextTick(() => {
+      if (promptTextareaRef.value) promptTextareaRef.value.focus();
+    });
+  },
+  { immediate: true }
+);
+
+function moveToRecommendedAgent(executeNow) {
+  if (!recommendedMatch.value || isBusy.value) return;
+  const targetId = recommendedMatch.value.agent.id;
+  const text = (promptDraft.value || '').trim();
+  if (!targetId || !text) return;
+  promptDraft.value = '';
+  if (executeNow) {
+    emitAction('DISPATCH_AGENT_TASK', {
+      agentId: targetId,
+      prompt: text,
+      fromAgentId: props.consoleData.agent && props.consoleData.agent.id
+    });
+    return;
+  }
+  emitAction('STAGE_AGENT_PROMPT', { agentId: targetId, prompt: text });
+}
 
 const lastErrorAiEntry = computed(() => {
   const raw = props.consoleData.lastError;
@@ -260,8 +345,23 @@ const textareaPlaceholder = computed(() => {
   if (isBusy.value) {
     return '현재 CLI 작업이 진행 중입니다. 완료 또는 중단 후 다음 프롬프트를 입력할 수 있습니다.';
   }
-  return `${props.consoleData.agent.id}에게 전달할 지시사항을 입력하세요 (Enter: 줄바꿈, Ctrl+Enter: 전달)`;
+  const targetLabel = (props.consoleData.agent && (props.consoleData.agent.name || props.consoleData.agent.id)) || 'Master';
+  return `${targetLabel}에게 전달할 지시사항을 입력하세요 (Enter: 줄바꿈, Ctrl+Enter: 전달)`;
 });
+
+function applyQuickPrompt(text, ev) {
+  if (!text || isBusy.value) return;
+  promptDraft.value = text;
+  if (ev && ev.shiftKey) {
+    submitPrompt();
+    return;
+  }
+  nextTick(() => {
+    if (promptTextareaRef.value) {
+      promptTextareaRef.value.focus();
+    }
+  });
+}
 
 /**
  * 상위 레이아웃으로 단일 액션 전달
@@ -539,5 +639,132 @@ function onTextareaKeydown(ev) {
 
 @keyframes cli-spin {
   to { transform: rotate(360deg); }
+}
+
+.agent-guide-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 6px 8px;
+  background-color: $bg-input;
+  border: 1px solid $border-subtle;
+  border-radius: 4px;
+}
+
+.agent-guide-head {
+  display: flex;
+  align-items: baseline;
+  gap: 5px;
+  font-size: 11px;
+  min-width: 0;
+}
+
+.guide-agent-name {
+  color: $term-blue;
+  font-weight: 700;
+  flex-shrink: 0;
+}
+
+.guide-agent-role {
+  color: $text-secondary;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.quick-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.quick-chip {
+  padding: 3px 8px;
+  background-color: $bg-elevated;
+  border: 1px solid $border-strong;
+  border-radius: 12px;
+  color: $text-primary;
+  font-size: 11px;
+  cursor: pointer;
+  text-align: left;
+  max-width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+
+  &:hover:not(:disabled) {
+    border-color: $state-working;
+    background-color: $bg-hover;
+  }
+
+  &:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
+}
+
+.route-recommend-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 8px;
+  background-color: rgba(59, 130, 246, 0.1);
+  border: 1px solid rgba(59, 130, 246, 0.35);
+  border-radius: 4px;
+  flex-wrap: wrap;
+}
+
+.route-info {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: 11px;
+}
+
+.route-badge {
+  padding: 1px 5px;
+  background-color: rgba(59, 130, 246, 0.2);
+  border-radius: 3px;
+  color: $term-blue;
+  font-weight: 700;
+  flex-shrink: 0;
+}
+
+.route-target {
+  color: $text-primary;
+  font-weight: 700;
+}
+
+.route-reason {
+  color: $text-muted;
+  font-size: 10.5px;
+}
+
+.route-actions {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+.route-btn {
+  padding: 2px 8px;
+  border-radius: 3px;
+  border: 1px solid $border-strong;
+  background-color: $bg-elevated;
+  color: $text-primary;
+  font-size: 11px;
+  cursor: pointer;
+
+  &:hover {
+    border-color: $state-working;
+  }
+
+  &.is-primary {
+    background-color: $navy-accent;
+    border-color: $navy-border;
+  }
 }
 </style>

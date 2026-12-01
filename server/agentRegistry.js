@@ -120,6 +120,140 @@ function toValidAgentId(rawName) {
 }
 
 /**
+ * 예시 프롬프트 입력(배열 또는 줄바꿈 문자열)을 최대 5개의 정제된 문자열 배열로 정규화
+ * @author Jangsung
+ * @param {*} raw
+ * @return {Array<String>}
+ */
+function normalizeQuickPrompts(raw) {
+  let list = [];
+  if (Array.isArray(raw)) {
+    list = raw;
+  } else if (typeof raw === 'string') {
+    list = raw.split(/\r?\n/);
+  }
+  const out = [];
+  const seen = new Set();
+  for (let i = 0; i < list.length; i++) {
+    const clean = String(list[i] || '')
+      .replace(/^[-*•]\s+|^\d+[.)]\s+/, '')
+      .replace(/^["'`]+|["'`]+$/g, '')
+      .trim()
+      .slice(0, 140);
+    if (!clean || seen.has(clean)) continue;
+    seen.add(clean);
+    out.push(clean);
+    if (out.length >= 5) break;
+  }
+  return out;
+}
+
+/**
+ * 마크다운 규칙 문서에서 에이전트 표시명(name), 역할(role), 자주 쓰는 작업(quickPrompts), 핵심 지침(instructions) 추출
+ * @author Jangsung
+ * @param {String} ruleFilePath
+ * @param {String} fallbackId
+ * @return {Object}
+ */
+function extractAgentMetaFromRuleFile(ruleFilePath, fallbackId) {
+  const defaultRole = fallbackId === 'Master' ? '팀 총괄 / PM' : '실무 에이전트';
+  const result = {
+    name: fallbackId,
+    role: defaultRole,
+    quickPrompts: [],
+    instructions: []
+  };
+  try {
+    const fd = fs.openSync(ruleFilePath, 'r');
+    let text = '';
+    try {
+      const buf = Buffer.alloc(4096);
+      const bytes = fs.readSync(fd, buf, 0, 4096, 0);
+      text = buf.slice(0, bytes).toString('utf8');
+    } finally {
+      fs.closeSync(fd);
+    }
+    const lines = text.split(/\r?\n/);
+    let section = '';
+    let foundExplicitRole = false;
+    let foundHeadingRole = '';
+    let foundFirstText = '';
+
+    for (let i = 0; i < lines.length; i++) {
+      const trimmed = lines[i].trim();
+      if (!trimmed) continue;
+
+      if (/^##\s+/.test(trimmed)) {
+        const secTitle = trimmed.replace(/^##\s+/, '').trim();
+        if (/자주\s*쓰는\s*작업|예시\s*프롬프트|quick\s*prompts?/i.test(secTitle)) {
+          section = 'quick';
+        } else if (/핵심\s*업무\s*지침|지침|instructions?/i.test(secTitle)) {
+          section = 'instructions';
+        } else {
+          section = 'other';
+        }
+        continue;
+      }
+
+      if (trimmed.startsWith('#') && !foundHeadingRole) {
+        const title = trimmed.replace(/^#+\s*/, '').trim();
+        if (title && title.toLowerCase() !== String(fallbackId || '').toLowerCase()) {
+          const dashMatch = title.match(/^([a-zA-Z0-9_-]+)\s*-\s*(.+)$/);
+          if (dashMatch && dashMatch[1].toLowerCase() === String(fallbackId || '').toLowerCase()) {
+            foundHeadingRole = dashMatch[2].trim().slice(0, 48);
+          } else {
+            foundHeadingRole = title.slice(0, 48);
+          }
+        }
+        continue;
+      }
+
+      const nameMatch = trimmed.match(/^[-*]\s*(?:이름|표시명)\s*:\s*(.+)$/i);
+      if (nameMatch && nameMatch[1].trim()) {
+        result.name = nameMatch[1].trim().slice(0, 40);
+        continue;
+      }
+
+      const roleMatch = trimmed.match(/^[-*]\s*역할\s*:\s*(.+)$/i);
+      if (roleMatch && roleMatch[1].trim()) {
+        result.role = roleMatch[1].trim().slice(0, 60);
+        foundExplicitRole = true;
+        continue;
+      }
+
+      if (section === 'quick') {
+        if (/^([-*•]|\d+[.)])\s+/.test(trimmed)) {
+          const item = trimmed
+            .replace(/^([-*•]|\d+[.)])\s+/, '')
+            .replace(/^["'`]+|["'`]+$/g, '')
+            .trim()
+            .slice(0, 140);
+          if (item && result.quickPrompts.length < 5 && !result.quickPrompts.includes(item)) {
+            result.quickPrompts.push(item);
+          }
+        }
+        continue;
+      }
+
+      if (section === 'instructions') {
+        result.instructions.push(trimmed);
+        continue;
+      }
+
+      if (!foundFirstText && !/^[-*>]+$/.test(trimmed)) {
+        foundFirstText = trimmed.replace(/^#+\s*/, '').slice(0, 48);
+      }
+    }
+
+    if (!foundExplicitRole) {
+      if (foundHeadingRole) result.role = foundHeadingRole;
+      else if (foundFirstText) result.role = foundFirstText;
+    }
+  } catch (_) {}
+  return result;
+}
+
+/**
  * 마크다운 문서 앞부분에서 에이전트/프로젝트 역할 요약 추출
  * @author Jangsung
  * @param {String} ruleFilePath
@@ -127,36 +261,7 @@ function toValidAgentId(rawName) {
  * @return {String}
  */
 function extractRoleFromRuleFile(ruleFilePath, fallbackId) {
-  try {
-    const fd = fs.openSync(ruleFilePath, 'r');
-    try {
-      const buf = Buffer.alloc(1024);
-      const bytes = fs.readSync(fd, buf, 0, 1024, 0);
-      const head = buf.slice(0, bytes).toString('utf8');
-      const lines = head.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
-      for (let i = 0; i < Math.min(lines.length, 6); i++) {
-        const line = lines[i];
-        if (line.startsWith('#')) {
-          const title = line.replace(/^#+\s*/, '').trim();
-          if (title && title.toLowerCase() !== String(fallbackId || '').toLowerCase()) {
-            return title.slice(0, 48);
-          }
-        }
-      }
-      for (let i = 0; i < Math.min(lines.length, 6); i++) {
-        const clean = lines[i].replace(/^#+\s*/, '').trim();
-        if (clean && clean.toLowerCase() !== String(fallbackId || '').toLowerCase() && !/^[-*>]+$/.test(clean)) {
-          return clean.slice(0, 48);
-        }
-      }
-      if (lines[0]) {
-        return lines[0].replace(/^#+\s*/, '').slice(0, 48);
-      }
-    } finally {
-      fs.closeSync(fd);
-    }
-  } catch (_) {}
-  return fallbackId === 'Master' ? '팀 총괄 / PM' : '실무 에이전트';
+  return extractAgentMetaFromRuleFile(ruleFilePath, fallbackId).role;
 }
 
 /**
@@ -294,12 +399,14 @@ function scanWorkspaceAgents(targetWorkspace, rulesDir) {
       const relRulePath = `${safeRulesDir}/${ent.name}/RULE.md`;
       const hasRule = fs.existsSync(ruleFile);
       if (!hasRule) continue; // 실제 규칙(RULE.md)이 있는 유효한 에이전트 폴더만 등록
+      const meta = extractAgentMetaFromRuleFile(ruleFile, ent.name);
       result.push({
         id: ent.name,
         ruleAgentId: ent.name,
         rulesDir: safeRulesDir,
-        name: ent.name,
-        role: extractRoleFromRuleFile(ruleFile, ent.name),
+        name: meta.name || ent.name,
+        role: meta.role,
+        quickPrompts: meta.quickPrompts,
         source: 'workspace',
         isLead: ent.name.toLowerCase() === 'master',
         domainPath: relRulePath,
@@ -312,12 +419,14 @@ function scanWorkspaceAgents(targetWorkspace, rulesDir) {
       if (!isValidAgentId(baseName) || IGNORED_AGENT_IDS.has(baseName.toLowerCase()) || /^(readme|handover(\.draft)?)$/i.test(baseName)) continue;
       const ruleFile = path.join(absRulesDir, ent.name);
       const relRulePath = `${safeRulesDir}/${ent.name}`;
+      const meta = extractAgentMetaFromRuleFile(ruleFile, baseName);
       result.push({
         id: baseName,
         ruleAgentId: baseName,
         rulesDir: safeRulesDir,
-        name: baseName,
-        role: extractRoleFromRuleFile(ruleFile, baseName),
+        name: meta.name || baseName,
+        role: meta.role,
+        quickPrompts: meta.quickPrompts,
         source: 'workspace',
         isLead: baseName.toLowerCase() === 'master',
         domainPath: relRulePath,
@@ -612,15 +721,31 @@ function resolveWorkspaceAgentsSync(configFile, targetWorkspace, opts = {}) {
 
   const cliList = includeCliAgents ? cliAgentsCache.list : [];
 
-  // 우선순위 병합: workspace > cli > custom > preset
+  // 우선순위 병합: workspace > cli > custom > preset (단, customAgents의 표시명/예시 프롬프트는 비어있을 때 보완)
+  const customById = new Map();
+  for (const item of profile.customAgents) {
+    if (item && isValidAgentId(item.id)) customById.set(item.id, item);
+  }
   const mergedMap = new Map();
   for (const item of workspaceList) {
-    mergedMap.set(item.id, item);
+    const customMeta = customById.get(item.id);
+    const mergedName = (item.name && item.name !== item.id)
+      ? item.name
+      : ((customMeta && customMeta.name) || item.name || item.id);
+    const mergedQuick = (Array.isArray(item.quickPrompts) && item.quickPrompts.length > 0)
+      ? item.quickPrompts
+      : ((customMeta && Array.isArray(customMeta.quickPrompts)) ? customMeta.quickPrompts : []);
+    mergedMap.set(item.id, {
+      ...item,
+      name: mergedName,
+      quickPrompts: mergedQuick
+    });
   }
   for (const item of cliList) {
     if (!mergedMap.has(item.id)) {
       mergedMap.set(item.id, {
         ...item,
+        quickPrompts: Array.isArray(item.quickPrompts) ? item.quickPrompts : [],
         workspacePath: item.workspacePath || resolvedWs,
         workspaceKey: item.workspaceKey || wsKey
       });
@@ -633,6 +758,7 @@ function resolveWorkspaceAgentsSync(configFile, targetWorkspace, opts = {}) {
         id: item.id,
         name: item.name || item.id,
         role: item.role || '사용자 정의 에이전트',
+        quickPrompts: Array.isArray(item.quickPrompts) ? item.quickPrompts : [],
         source: 'custom',
         isLead: item.id.toLowerCase() === 'master',
         domainPath: item.domainPath || `${rulesDir}/${item.id}/RULE.md`,
@@ -646,6 +772,7 @@ function resolveWorkspaceAgentsSync(configFile, targetWorkspace, opts = {}) {
     if (!mergedMap.has(item.id)) {
       mergedMap.set(item.id, {
         ...item,
+        quickPrompts: Array.isArray(item.quickPrompts) ? item.quickPrompts : [],
         domainPath: `${rulesDir}/${item.id}/RULE.md`,
         workspacePath: resolvedWs,
         workspaceKey: wsKey
@@ -769,6 +896,51 @@ async function saveWorkspaceRoster(configFile, targetWorkspace, { activeAgentIds
 }
 
 /**
+ * 단일/프로젝트 에이전트용 마크다운 규칙 문서 본문 조합
+ * @author Jangsung
+ * @param {Object} params
+ * @return {String}
+ */
+function buildAgentRuleMarkdown({ id, name, role, relRulePath, projectPath, instructions, quickPrompts }) {
+  const safeName = (typeof name === 'string' && name.trim()) ? name.trim().slice(0, 40) : id;
+  const safeRole = (typeof role === 'string' && role.trim()) ? role.trim().slice(0, 60) : '전담 실무 에이전트';
+  const lines = [
+    `# ${id} - ${safeRole}`,
+    '',
+    `- 이름: ${safeName}`,
+    `- 역할: ${safeRole}`
+  ];
+  if (projectPath) {
+    lines.push(`- 프로젝트 경로: \`${projectPath}\``);
+  } else if (relRulePath) {
+    lines.push(`- 규칙 경로: \`${relRulePath}\``);
+  }
+  if (projectPath) {
+    lines.push('', '## 세션 시작 및 인수인계 규칙', '- 새 대화 시작 시 프로젝트 루트의 `HANDOVER.md`가 있으면 먼저 읽고 현재 진행 상황과 다음 작업(Next Steps)을 파악한 뒤 이어서 진행합니다.');
+  }
+  lines.push('', '## 핵심 업무 지침');
+  if (Array.isArray(instructions) && instructions.length > 0) {
+    for (const line of instructions) {
+      const clean = String(line || '').trim();
+      if (clean) lines.push(clean);
+    }
+  } else if (typeof instructions === 'string' && instructions.trim()) {
+    lines.push(instructions.trim());
+  } else {
+    lines.push('- 담당 범위의 설계·구현·검증을 수행하고 확인된 사실·실행 결과만 보고합니다.');
+  }
+  const normalizedQuick = normalizeQuickPrompts(quickPrompts);
+  if (normalizedQuick.length > 0) {
+    lines.push('', '## 자주 쓰는 작업');
+    for (const q of normalizedQuick) {
+      lines.push(`- ${q}`);
+    }
+  }
+  lines.push('');
+  return lines.join('\n');
+}
+
+/**
  * 새 에이전트 정의 생성 또는 프로젝트 폴더 연결 및 팀 편입
  * @author Jangsung
  * @param {String} configFile
@@ -786,8 +958,10 @@ async function createWorkspaceAgent(configFile, targetWorkspace, payload, opts =
 
   const rawProjectPath = typeof payload.projectPath === 'string' ? payload.projectPath.trim() : '';
   const instructions = typeof payload.instructions === 'string' ? payload.instructions.trim() : '';
+  const quickPrompts = normalizeQuickPrompts(payload.quickPrompts);
 
   let id = typeof payload.id === 'string' ? payload.id.trim() : '';
+  const rawDisplayName = typeof payload.name === 'string' ? payload.name.trim().slice(0, 40) : '';
   let role = typeof payload.role === 'string' ? payload.role.trim().slice(0, 60) : '';
   let agentWorkspacePath = resolvedWs;
   let relRulePath = '';
@@ -856,19 +1030,14 @@ async function createWorkspaceAgent(configFile, targetWorkspace, payload, opts =
 
     if (absRulePath && !fs.existsSync(absRulePath)) {
       fs.mkdirSync(path.dirname(absRulePath), { recursive: true });
-      const ruleBody = [
-        `# ${id} - ${role}`,
-        '',
-        `- 역할: ${role}`,
-        `- 프로젝트 경로: \`${resolvedProject}\``,
-        '',
-        '## 세션 시작 및 인수인계 규칙',
-        '- 새 대화 시작 시 프로젝트 루트의 `HANDOVER.md`가 있으면 먼저 읽고 현재 진행 상황과 다음 작업(Next Steps)을 파악한 뒤 이어서 진행합니다.',
-        '',
-        '## 핵심 업무 지침',
-        instructions || '- 담당 프로젝트의 설계·구현·검증을 수행하고 확인된 코드·실행 결과만 보고합니다.',
-        ''
-      ].join('\n');
+      const ruleBody = buildAgentRuleMarkdown({
+        id,
+        name: rawDisplayName || id,
+        role,
+        projectPath: resolvedProject,
+        instructions,
+        quickPrompts
+      });
       fs.writeFileSync(absRulePath, ruleBody, 'utf8');
     }
   } else {
@@ -904,25 +1073,25 @@ async function createWorkspaceAgent(configFile, targetWorkspace, payload, opts =
 
     if (absRulePath && !fs.existsSync(absRulePath)) {
       fs.mkdirSync(path.dirname(absRulePath), { recursive: true });
-      const ruleBody = [
-        `# ${id} - ${role}`,
-        '',
-        `- 역할: ${role}`,
-        `- 규칙 경로: \`${relRulePath}\``,
-        '',
-        '## 핵심 업무 지침',
-        instructions || '- 담당 범위의 설계·구현·검증을 수행하고 확인된 코드·실행 결과만 보고합니다.',
-        ''
-      ].join('\n');
+      const ruleBody = buildAgentRuleMarkdown({
+        id,
+        name: rawDisplayName || id,
+        role,
+        relRulePath,
+        instructions,
+        quickPrompts
+      });
       fs.writeFileSync(absRulePath, ruleBody, 'utf8');
     }
   }
 
+  const displayName = rawDisplayName || id;
   const nextCustom = profile.customAgents.filter(c => c && c.id !== id);
   nextCustom.push({
     id,
-    name: id,
+    name: displayName,
     role,
+    quickPrompts,
     domainPath: relRulePath,
     workspacePath: agentWorkspacePath,
     workspaceKey: normalizeWorkspaceKey(agentWorkspacePath),
@@ -937,7 +1106,242 @@ async function createWorkspaceAgent(configFile, targetWorkspace, payload, opts =
     customAgents: nextCustom
   });
 
+  if (!rawProjectPath) {
+    syncAgentToRootAgentsMd(resolvedWs, {
+      id,
+      name: displayName,
+      role,
+      domainPath: relRulePath
+    });
+  }
+
   return resolveWorkspaceAgents(configFile, resolvedWs, false, opts);
+}
+
+/**
+ * 단일 프로젝트 루트 AGENTS.md의 '## 에이전트 구성' 표에 신규 에이전트 행을 안전하게 추가
+ * @author Jangsung
+ * @param {String} resolvedWs
+ * @param {Object} agentMeta
+ */
+function syncAgentToRootAgentsMd(resolvedWs, agentMeta) {
+  const agentsMdPath = path.join(resolvedWs, 'AGENTS.md');
+  if (!fs.existsSync(agentsMdPath) || !agentMeta || !agentMeta.id) return;
+  try {
+    const raw = fs.readFileSync(agentsMdPath, 'utf8');
+    const lines = raw.split(/\r?\n/);
+    const secIdx = lines.findIndex(l => /^##\s+에이전트\s*구성/i.test(l.trim()));
+    if (secIdx === -1) return;
+
+    const idPattern = new RegExp(`\\|\\s*\`?${agentMeta.id}\`?\\s*\\|`, 'i');
+    let lastTableIdx = -1;
+    for (let i = secIdx + 1; i < lines.length; i++) {
+      const trimmed = lines[i].trim();
+      if (/^##\s+/.test(trimmed)) break;
+      if (trimmed.startsWith('|')) {
+        if (idPattern.test(trimmed)) return;
+        lastTableIdx = i;
+      } else if (lastTableIdx !== -1 && trimmed) {
+        break;
+      }
+    }
+    if (lastTableIdx === -1) return;
+    const newRow = `| ${agentMeta.name || agentMeta.id} | \`${agentMeta.id}\` | ${agentMeta.role || '-'} | \`${agentMeta.domainPath || '-'}\` |`;
+    lines.splice(lastTableIdx + 1, 0, newRow);
+    fs.writeFileSync(agentsMdPath, lines.join('\n'), 'utf8');
+  } catch (_) {}
+}
+
+/**
+ * 폴더 내부에 숨김/제외 폴더가 아닌 하위 디렉터리가 존재하는지 확인
+ * @author Jangsung
+ * @param {String} dirPath
+ * @return {Boolean}
+ */
+function hasSubdirectories(dirPath) {
+  try {
+    const entries = fs.readdirSync(dirPath, { withFileTypes: true });
+    for (let i = 0; i < entries.length; i++) {
+      const ent = entries[i];
+      if (!ent.isDirectory()) continue;
+      if (ent.name.startsWith('.') || IGNORED_SUBDIRS.has(ent.name.toLowerCase())) continue;
+      return true;
+    }
+  } catch (_) {}
+  return false;
+}
+
+/**
+ * 초기 빈 폴더 또는 AGENTS.md 미보유 워크스페이스용 루트 AGENTS.md 생성
+ * @author Jangsung
+ * @param {Array<Object>} agents
+ * @return {String}
+ */
+function buildWorkspaceAgentsMd(agents) {
+  const rows = (agents || []).map(a =>
+    `| ${a.name || a.id} | \`${a.id}\` | ${a.role || '-'} | \`${a.domainPath}\` |`
+  );
+  return [
+    '# 팀 에이전트 운영 지침 (AGENTS.md)',
+    '',
+    '이 문서는 Antigravity CLI 및 Codex CLI가 프로젝트의 담당자 구성과 규칙 파일 위치를 공통으로 파악하기 위해 생성되었습니다.',
+    '',
+    '## 에이전트 구성',
+    '| 표시 이름 | ID | 역할 | 규칙 파일 |',
+    '| --- | --- | --- | --- |',
+    ...rows,
+    '',
+    '## 공통 규칙',
+    '- 요청받은 담당자의 규칙 파일을 우선 읽고 해당 역할 범위 기준으로 작업을 수행합니다.',
+    '- 여러 담당자 협업이나 업무 분배를 요청받으면 각 단계 아래에 `[위임: 에이전트ID | 전달할 구체적 지시문]` 형식을 1줄씩 함께 제시합니다.',
+    '- 기존 팀원으로 커버할 수 없는 새로운 역할이 필요하면 `[에이전트 추가: 영문ID | 표시이름 | 역할요약 | 첫지시문]` 형식을 1줄씩 함께 제안합니다.',
+    '- 확인되지 않은 파일 내용이나 실행 결과를 추측해 보고하지 않습니다.',
+    ''
+  ].join('\n');
+}
+
+/**
+ * 프리셋 또는 JSON 구성에서 전달된 다수 에이전트를 한 번에 생성하고 활성 팀으로 편성
+ * @author Jangsung
+ * @param {String} configFile
+ * @param {String} targetWorkspace
+ * @param {Object} payload
+ * @param {Object} opts
+ * @return {Promise<Object>}
+ */
+async function applyTeamBatch(configFile, targetWorkspace, payload, opts = {}) {
+  const resolvedWs = path.resolve(targetWorkspace);
+  const historyIndex = opts.historyIndex || readCliHistoryIndex();
+  const isSingle = isSingleProjectRoot(resolvedWs, historyIndex);
+  if (!isSingle && hasSubdirectories(resolvedWs)) {
+    throw new Error('다중 프로젝트 상위 폴더에서는 팀 일괄 프리셋을 적용할 수 없습니다. 개별 프로젝트를 선택하세요.');
+  }
+
+  const rawAgents = Array.isArray(payload && payload.agents) ? payload.agents : [];
+  if (rawAgents.length === 0) {
+    throw new Error('적용할 에이전트 목록이 비어 있습니다.');
+  }
+
+  const overwrite = Boolean(payload && payload.overwrite);
+  const replaceActive = payload && payload.replaceActive !== false;
+  const profile = readWorkspaceProfile(configFile, resolvedWs);
+  const rulesDir = sanitizeRulesDir((payload && payload.rulesDir) || profile.rulesDir || DEFAULT_RULES_DIR);
+  const useFolderFormat = /^Rules\//i.test(rulesDir);
+
+  const customMap = new Map();
+  for (const item of profile.customAgents) {
+    if (item && isValidAgentId(item.id)) customMap.set(item.id, item);
+  }
+
+  const createdIds = [];
+  for (let i = 0; i < rawAgents.length; i++) {
+    const item = rawAgents[i];
+    if (!item || typeof item !== 'object') continue;
+    const id = typeof item.id === 'string' ? item.id.trim() : '';
+    if (!isValidAgentId(id)) {
+      throw new Error(`유효하지 않은 에이전트 ID입니다: ${id || '(빈 값)'}`);
+    }
+
+    const displayName = typeof item.name === 'string' && item.name.trim()
+      ? item.name.trim().slice(0, 40)
+      : id;
+    const role = typeof item.role === 'string' && item.role.trim()
+      ? item.role.trim().slice(0, 60)
+      : (id === 'Master' ? '팀 총괄 / PM' : '실무 에이전트');
+    const quickPrompts = normalizeQuickPrompts(item.quickPrompts);
+
+    const relRulePath = useFolderFormat ? `${rulesDir}/${id}/RULE.md` : `${rulesDir}/${id}.md`;
+    const absRulePath = useFolderFormat
+      ? path.join(resolvedWs, rulesDir, id, 'RULE.md')
+      : path.join(resolvedWs, rulesDir, `${id}.md`);
+
+    if (overwrite || !fs.existsSync(absRulePath)) {
+      fs.mkdirSync(path.dirname(absRulePath), { recursive: true });
+      const ruleBody = buildAgentRuleMarkdown({
+        id,
+        name: displayName,
+        role,
+        relRulePath,
+        instructions: item.instructions,
+        quickPrompts
+      });
+      fs.writeFileSync(absRulePath, ruleBody, 'utf8');
+    }
+
+    customMap.set(id, {
+      id,
+      name: displayName,
+      role,
+      quickPrompts,
+      domainPath: relRulePath,
+      workspacePath: resolvedWs,
+      workspaceKey: normalizeWorkspaceKey(resolvedWs),
+      ruleFormat: useFolderFormat ? 'folder' : 'md'
+    });
+    createdIds.push(id);
+  }
+
+  if (createdIds.length === 0) {
+    throw new Error('생성할 유효한 에이전트가 없습니다.');
+  }
+
+  // 초기 폴더(AGENTS.md 미존재)인 경우 Codex/Antigravity 공용 루트 AGENTS.md 자동 생성 (기존 파일은 덮어쓰지 않음)
+  const agentsMdPath = path.join(resolvedWs, 'AGENTS.md');
+  if (!fs.existsSync(agentsMdPath)) {
+    const createdMetaList = createdIds.map(id => customMap.get(id)).filter(Boolean);
+    fs.writeFileSync(agentsMdPath, buildWorkspaceAgentsMd(createdMetaList), 'utf8');
+  }
+
+  const baseActive = replaceActive
+    ? []
+    : (Array.isArray(profile.activeAgentIds) ? profile.activeAgentIds : []);
+  const mergedActive = Array.from(new Set([...baseActive, ...createdIds]));
+
+  writeWorkspaceProfile(configFile, resolvedWs, {
+    rulesDir,
+    activeAgentIds: mergedActive,
+    customAgents: Array.from(customMap.values())
+  });
+
+  return resolveWorkspaceAgents(configFile, resolvedWs, false, opts);
+}
+
+/**
+ * 현재 활성 팀원의 구성(이름·역할·지침·자주 쓰는 작업)을 재사용 가능한 JSON 구조로 추출
+ * @author Jangsung
+ * @param {String} configFile
+ * @param {String} targetWorkspace
+ * @param {Object} opts
+ * @return {Object}
+ */
+function exportTeamConfig(configFile, targetWorkspace, opts = {}) {
+  const resolvedWs = path.resolve(targetWorkspace);
+  const roster = resolveWorkspaceAgentsSync(configFile, resolvedWs, { ...opts, includeCliAgents: false });
+  const agents = (roster.activeAgents || []).map(ag => {
+    let fileMeta = null;
+    if (ag.domainPath && !ag.domainPath.includes('(')) {
+      const absPath = path.isAbsolute(ag.domainPath)
+        ? ag.domainPath
+        : path.join(resolvedWs, ag.domainPath);
+      if (fs.existsSync(absPath)) {
+        fileMeta = extractAgentMetaFromRuleFile(absPath, ag.id);
+      }
+    }
+    return {
+      id: ag.id,
+      name: (fileMeta && fileMeta.name !== ag.id ? fileMeta.name : ag.name) || ag.id,
+      role: (fileMeta && fileMeta.role) || ag.role || '',
+      instructions: (fileMeta && fileMeta.instructions.length > 0) ? fileMeta.instructions : [],
+      quickPrompts: (fileMeta && fileMeta.quickPrompts.length > 0)
+        ? fileMeta.quickPrompts
+        : (Array.isArray(ag.quickPrompts) ? ag.quickPrompts : [])
+    };
+  });
+  return {
+    version: 1,
+    rulesDir: roster.rulesDir || DEFAULT_RULES_DIR,
+    agents
+  };
 }
 
 /**
@@ -982,10 +1386,14 @@ module.exports = {
   autoDetectRulesDir,
   sanitizeRulesDir,
   isValidAgentId,
+  normalizeQuickPrompts,
+  extractAgentMetaFromRuleFile,
   resolveWorkspaceAgentsSync,
   resolveWorkspaceAgents,
   updateWorkspaceRulesDir,
   saveWorkspaceRoster,
   createWorkspaceAgent,
+  applyTeamBatch,
+  exportTeamConfig,
   removeWorkspaceAgent
 };

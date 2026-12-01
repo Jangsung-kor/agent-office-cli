@@ -93,7 +93,7 @@
       </div>
 
       <div v-if="!panelData.agent.convId && !panelData.activeStream" class="empty-guide">
-        <div class="c-muted">[INFO] 현재 {{ panelData.agent.id }}에 연결된 CLI 세션이 없습니다.</div>
+        <div class="c-muted">[INFO] 현재 {{ panelData.agent.name || panelData.agent.id }}에 연결된 CLI 세션이 없습니다.</div>
         <div class="c-muted">상단 매핑 드롭다운에서 기존 세션을 연결하거나 하단 콘솔에서 새 프롬프트를 실행하세요.</div>
       </div>
 
@@ -132,6 +132,14 @@
                 {{ msg.isError ? '[ERROR]' : '[RESPONSE]' }}
               </span>
               <span v-if="msg.timestamp" class="turn-time">{{ formatClock(msg.timestamp) }}</span>
+              <button
+                type="button"
+                class="inline-toggle-btn"
+                title="마크다운 원문과 서식 HTML을 함께 복사"
+                @click="copyMessageResponse(msg)"
+              >
+                {{ copiedMsgId === msg.id ? '복사됨' : '복사' }}
+              </button>
               <template v-if="msg.isError">
                 <button
                   type="button"
@@ -202,6 +210,100 @@
             >
               {{ isRawInsideFriendlyVisible(msg.content) ? '원문 로그 숨기기' : '원문 로그 함께 보기' }}
             </button>
+
+            <!-- Master 전략 응답 내 [위임: ID | 지시] 블록 원클릭 실행 카드 -->
+            <div v-if="!msg.isError && getDelegationCards(msg).length > 0" class="delegation-cards">
+              <div class="delegation-head">담당자 작업 위임 ({{ getDelegationCards(msg).length }}건)</div>
+              <div v-for="card in getDelegationCards(msg)" :key="card.key" class="delegation-card">
+                <div class="delegation-card-top">
+                  <span class="delegation-target">{{ card.agentName }}</span>
+                  <span class="delegation-id mono">({{ card.agentId }})</span>
+                  <span v-if="card.agentRole" class="delegation-role">{{ card.agentRole }}</span>
+                </div>
+                <textarea
+                  :value="getDelegationDraft(msg.id, card)"
+                  class="delegation-input"
+                  rows="2"
+                  @input="setDelegationDraft(msg.id, card.key, $event.target.value)"
+                ></textarea>
+                <div class="delegation-actions">
+                  <button
+                    type="button"
+                    class="inline-toggle-btn"
+                    @click="stageDelegationTask(msg.id, card)"
+                  >
+                    입력창으로 보내기
+                  </button>
+                  <button
+                    type="button"
+                    class="inline-toggle-btn is-dispatch-primary"
+                    @click="dispatchDelegationTask(msg.id, card)"
+                  >
+                    바로 실행
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <!-- Master 신규 역할 증원 제안 카드 ([에이전트 추가: ID | 이름 | 역할 | 첫지시]) -->
+            <div v-if="!msg.isError && getHireCards(msg).length > 0" class="delegation-cards">
+              <div class="hire-head">신규 역할 추가 제안 ({{ getHireCards(msg).length }}건)</div>
+              <div v-for="card in getHireCards(msg)" :key="card.key" class="delegation-card">
+                <div class="hire-fields-grid">
+                  <input
+                    :value="getHireDraft(msg.id, card, 'id')"
+                    type="text"
+                    class="hire-input mono"
+                    placeholder="영문 ID"
+                    :disabled="card.alreadyExists"
+                    @input="setHireDraft(msg.id, card.key, 'id', $event.target.value)"
+                  />
+                  <input
+                    :value="getHireDraft(msg.id, card, 'name')"
+                    type="text"
+                    class="hire-input"
+                    placeholder="표시 이름"
+                    :disabled="card.alreadyExists"
+                    @input="setHireDraft(msg.id, card.key, 'name', $event.target.value)"
+                  />
+                  <input
+                    :value="getHireDraft(msg.id, card, 'role')"
+                    type="text"
+                    class="hire-input"
+                    placeholder="역할 요약"
+                    :disabled="card.alreadyExists"
+                    @input="setHireDraft(msg.id, card.key, 'role', $event.target.value)"
+                  />
+                </div>
+                <textarea
+                  :value="getHireDraft(msg.id, card, 'prompt')"
+                  class="delegation-input"
+                  rows="2"
+                  placeholder="추가 후 바로 실행할 첫 작업 지시문 (비워 두면 추가만 진행)"
+                  @input="setHireDraft(msg.id, card.key, 'prompt', $event.target.value)"
+                ></textarea>
+                <div class="delegation-actions">
+                  <span v-if="card.alreadyExists" class="hire-exists-badge">이미 등록된 팀원</span>
+                  <template v-else>
+                    <button
+                      type="button"
+                      class="inline-toggle-btn"
+                      @click="hireSuggestedAgent(msg.id, card, false)"
+                    >
+                      팀에 추가
+                    </button>
+                    <button
+                      v-if="getHireDraft(msg.id, card, 'prompt').trim()"
+                      type="button"
+                      class="inline-toggle-btn is-dispatch-primary"
+                      @click="hireSuggestedAgent(msg.id, card, true)"
+                    >
+                      추가 후 바로 실행
+                    </button>
+                  </template>
+                </div>
+              </div>
+            </div>
           </div>
         </div>
       </div>
@@ -364,6 +466,7 @@ import { renderMarkdown } from '@/utils/markdown';
 import { formatTokens, toLocalDateKey, formatPeriodRange } from '@/utils/formatters';
 import { makeErrorKey, translateErrorByRules } from '@/utils/errorHints';
 import { readNumberStorage, writeStorage } from '@/utils/storage';
+import { parseDelegationBlocks, parseAgentAdditionBlocks, buildDetailsFromRole } from '../../shared/teamBuilder.mjs';
 
 const props = defineProps({
   panelData: {
@@ -392,6 +495,102 @@ function adjustFontSize(delta) {
 
 const expandedUserIds = reactive(new Set());
 const friendlyToggledErrorKeys = reactive(new Set());
+const delegationDrafts = reactive({});
+const hireDrafts = reactive({});
+const copiedMsgId = ref('');
+
+async function copyMessageResponse(msg) {
+  if (!msg || !msg.content) return;
+  const rawMarkdown = String(msg.content);
+  let copied = false;
+  try {
+    if (typeof ClipboardItem !== 'undefined' && navigator.clipboard && navigator.clipboard.write) {
+      const html = renderMarkdownCached(msg.id, rawMarkdown);
+      const item = new ClipboardItem({
+        'text/plain': new Blob([rawMarkdown], { type: 'text/plain' }),
+        'text/html': new Blob([html], { type: 'text/html' })
+      });
+      await navigator.clipboard.write([item]);
+      copied = true;
+    }
+  } catch (_) {}
+  if (!copied && navigator.clipboard && navigator.clipboard.writeText) {
+    try {
+      await navigator.clipboard.writeText(rawMarkdown);
+      copied = true;
+    } catch (_) {}
+  }
+  if (copied) {
+    copiedMsgId.value = msg.id;
+    setTimeout(() => {
+      if (copiedMsgId.value === msg.id) copiedMsgId.value = '';
+    }, 1400);
+  }
+}
+
+function getDelegationCards(msg) {
+  if (!msg || msg.isError || !msg.content) return [];
+  const agents = (props.panelData && props.panelData.agents) || [];
+  return parseDelegationBlocks(msg.content, agents);
+}
+
+function getDelegationDraft(msgId, card) {
+  const key = `${msgId}:${card.key}`;
+  return delegationDrafts[key] !== undefined ? delegationDrafts[key] : card.prompt;
+}
+
+function setDelegationDraft(msgId, cardKey, value) {
+  delegationDrafts[`${msgId}:${cardKey}`] = value;
+}
+
+function stageDelegationTask(msgId, card) {
+  const prompt = (getDelegationDraft(msgId, card) || '').trim();
+  if (!prompt) return;
+  emitAction('STAGE_AGENT_PROMPT', { agentId: card.agentId, prompt });
+}
+
+function dispatchDelegationTask(msgId, card) {
+  const prompt = (getDelegationDraft(msgId, card) || '').trim();
+  if (!prompt) return;
+  emitAction('DISPATCH_AGENT_TASK', {
+    agentId: card.agentId,
+    prompt,
+    fromAgentId: (props.panelData && props.panelData.agent && props.panelData.agent.id) || 'Master'
+  });
+}
+
+function getHireCards(msg) {
+  if (!msg || msg.isError || !msg.content) return [];
+  const agents = (props.panelData && props.panelData.agents) || [];
+  return parseAgentAdditionBlocks(msg.content, agents);
+}
+
+function getHireDraft(msgId, card, field) {
+  const key = `${msgId}:${card.key}:${field}`;
+  return hireDrafts[key] !== undefined ? hireDrafts[key] : (card[field] || '');
+}
+
+function setHireDraft(msgId, cardKey, field, value) {
+  hireDrafts[`${msgId}:${cardKey}:${field}`] = value;
+}
+
+function hireSuggestedAgent(msgId, card, executeAfter) {
+  const id = String(getHireDraft(msgId, card, 'id') || '').trim();
+  const name = String(getHireDraft(msgId, card, 'name') || '').trim();
+  const role = String(getHireDraft(msgId, card, 'role') || '').trim();
+  const prompt = executeAfter ? String(getHireDraft(msgId, card, 'prompt') || '').trim() : '';
+  if (!id) return;
+  const details = buildDetailsFromRole(role, name || id);
+  emitAction('HIRE_AND_DISPATCH_AGENT', {
+    id,
+    name: name || id,
+    role,
+    instructions: details.instructions,
+    quickPrompts: details.quickPrompts,
+    prompt,
+    fromAgentId: (props.panelData && props.panelData.agent && props.panelData.agent.id) || 'Master'
+  });
+}
 
 // 대화 탭에는 본문이 존재하는 USER / RESPONSE / ERROR 항목만 남겨 도구-전용 빈 스텝 여백을 방지함
 const chatMessages = computed(() => {
@@ -1271,5 +1470,132 @@ watch(
   font-family: $font-mono;
   font-size: 12px;
   color: $text-secondary;
+}
+
+.delegation-cards {
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px solid $border-subtle;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.delegation-head {
+  font-family: $font-mono;
+  font-size: 11px;
+  font-weight: 700;
+  color: $term-blue;
+}
+
+.delegation-card {
+  padding: 7px 9px;
+  background-color: $bg-input;
+  border: 1px solid $border-strong;
+  border-radius: 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.delegation-card-top {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  font-size: 11.5px;
+  min-width: 0;
+}
+
+.delegation-target {
+  color: $term-green;
+  font-weight: 700;
+  flex-shrink: 0;
+}
+
+.delegation-id {
+  font-size: 10.5px;
+  color: $text-muted;
+  flex-shrink: 0;
+}
+
+.delegation-role {
+  color: $text-secondary;
+  font-size: 11px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.delegation-input {
+  width: 100%;
+  resize: vertical;
+  background-color: $bg-surface;
+  border: 1px solid $border-subtle;
+  border-radius: 3px;
+  color: $text-primary;
+  padding: 5px 7px;
+  font-family: $font-sans;
+  font-size: 11.5px;
+  line-height: 1.45;
+  outline: none;
+
+  &:focus {
+    border-color: $state-working;
+  }
+}
+
+.delegation-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.is-dispatch-primary {
+  background-color: $navy-accent;
+  border-color: $navy-border;
+  color: $text-primary;
+
+  &:hover {
+    background-color: $navy-accent-hover;
+  }
+}
+
+.hire-head {
+  font-family: $font-mono;
+  font-size: 11px;
+  font-weight: 700;
+  color: $term-yellow;
+}
+
+.hire-fields-grid {
+  display: grid;
+  grid-template-columns: 110px 130px 1fr;
+  gap: 6px;
+}
+
+.hire-input {
+  min-width: 0;
+  background-color: $bg-surface;
+  border: 1px solid $border-subtle;
+  border-radius: 3px;
+  color: $text-primary;
+  padding: 4px 7px;
+  font-size: 11.5px;
+  outline: none;
+
+  &:focus {
+    border-color: $state-working;
+  }
+
+  &:disabled {
+    opacity: 0.6;
+    cursor: not-allowed;
+  }
+}
+
+.hire-exists-badge {
+  font-size: 10.5px;
+  color: $term-green;
+  font-weight: 600;
 }
 </style>

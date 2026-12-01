@@ -104,6 +104,23 @@ function saveProviderPref(providerId, key, value) {
   writeStorage(`agent_office_${providerId}_${key}`, value);
 }
 
+function makeSelectedAgentStorageKey(wsPath) {
+  const clean = String(wsPath || '').trim().replace(/[\\/]+$/, '').toLowerCase();
+  return clean ? `agent_office_selected_agent_${clean}` : '';
+}
+
+function readSavedSelectedAgent(wsPath) {
+  const key = makeSelectedAgentStorageKey(wsPath);
+  return key ? readStorage(key, '') : '';
+}
+
+function saveSelectedAgent(wsPath, agentId) {
+  const key = makeSelectedAgentStorageKey(wsPath);
+  if (key && agentId) {
+    writeStorage(key, agentId);
+  }
+}
+
 function createEmptyFilePreview() {
   return {
     open: false,
@@ -173,6 +190,9 @@ export const useOfficeStore = defineStore('office', () => {
   });
   const models = ref([]);
   const rosterLoading = ref(false);
+  const teamPresets = ref([]);
+  const currentTeamExport = ref(null);
+  const presetApplying = ref(false);
 
   const selectedAgentId = ref('Master');
   const hoveredAgentId = ref(null);
@@ -184,6 +204,7 @@ export const useOfficeStore = defineStore('office', () => {
   const streamingResponseByAgent = ref({});
   const rawStreamLogsByAgent = ref({});
   const submittingByAgent = ref({});
+  const pendingPromptDraft = ref({ agentId: '', text: '', nonce: 0 });
   const promptPrefs = ref(buildPrefsForProvider(activeProvider.value, providerCapabilities.value));
   const activeModal = ref(null);
   const handoverResult = ref(null);
@@ -194,6 +215,7 @@ export const useOfficeStore = defineStore('office', () => {
   const filePreview = ref(createEmptyFilePreview());
 
   let eventSource = null;
+  let userSelectedAgentExplicitly = false;
 
   /**
    * 캔버스 및 목록 렌더링용 에이전트 통합 배열 (선택된 팀원 동적 좌석 배정 + 미할당 CLI 워커)
@@ -487,7 +509,9 @@ export const useOfficeStore = defineStore('office', () => {
 
     bridgeConnected.value = Boolean(snap.bridgeConnected);
     bridgeVersion.value = snap.bridgeVersion || '-';
+    const prevWorkspace = targetWorkspace.value;
     targetWorkspace.value = snap.targetWorkspace || '';
+    const workspaceChanged = Boolean(snap.targetWorkspace && snap.targetWorkspace !== prevWorkspace);
     if (snap.workspaceMode) workspaceMode.value = snap.workspaceMode;
     if (snap.rulesDir) rulesDir.value = snap.rulesDir;
     if (Array.isArray(snap.activeAgentIds)) {
@@ -495,9 +519,6 @@ export const useOfficeStore = defineStore('office', () => {
       const nextJoined = snap.activeAgentIds.join(',');
       if (prevJoined !== nextJoined) {
         activeAgentIds.value = snap.activeAgentIds;
-      }
-      if (snap.activeAgentIds.length > 0 && !snap.activeAgentIds.includes(selectedAgentId.value)) {
-        selectedAgentId.value = snap.activeAgentIds[0];
       }
     }
     cliBrainDir.value = snap.sessionStoreDir || snap.cliBrainDir || '';
@@ -509,6 +530,25 @@ export const useOfficeStore = defineStore('office', () => {
     }
     streamingResponseByAgent.value = nextStreamMap;
     rawStreamLogsByAgent.value = nextRawMap;
+
+    // 워크스페이스별 마지막 선택 에이전트 복원 및 동적 워커 선택 유지 (무단 초기화 방지)
+    const activeIds = Array.isArray(snap.activeAgentIds) ? snap.activeAgentIds : [];
+    const hasAgentInOffice = id => Boolean(
+      id && (activeIds.includes(id) || nextAgents[id] || officeAgents.value.some(a => a && a.id === id))
+    );
+    const savedId = readSavedSelectedAgent(snap.targetWorkspace || targetWorkspace.value);
+    if ((workspaceChanged || !userSelectedAgentExplicitly) && savedId && hasAgentInOffice(savedId)) {
+      if (selectedAgentId.value !== savedId) {
+        selectedAgentId.value = savedId;
+        const restored = nextAgents[savedId];
+        shouldReloadSelectedConvId = restored && restored.convId ? restored.convId : null;
+      }
+      userSelectedAgentExplicitly = true;
+    } else if (activeIds.length > 0 && !hasAgentInOffice(selectedAgentId.value)) {
+      selectedAgentId.value = activeIds[0];
+      const fallback = nextAgents[activeIds[0]];
+      shouldReloadSelectedConvId = fallback && fallback.convId ? fallback.convId : null;
+    }
 
     if (providerChanged) {
       const curAgent = nextAgents[selectedAgentId.value];
@@ -707,6 +747,8 @@ export const useOfficeStore = defineStore('office', () => {
       case 'SELECT_AGENT': {
         const nextId = (payload && payload.agentId) || 'Master';
         selectedAgentId.value = nextId;
+        userSelectedAgentExplicitly = true;
+        saveSelectedAgent(targetWorkspace.value, nextId);
         const target = officeAgents.value.find(a => a.id === nextId);
         await loadSessionMessages(target && target.convId);
         break;
@@ -919,7 +961,42 @@ export const useOfficeStore = defineStore('office', () => {
       }
       case 'OPEN_TEAM_MODAL': {
         activeModal.value = 'teamRoster';
-        await dispatchAction({ type: 'FETCH_AGENTS', payload: { refresh: false } });
+        await Promise.all([
+          dispatchAction({ type: 'FETCH_AGENTS', payload: { refresh: false } }),
+          dispatchAction({ type: 'FETCH_TEAM_PRESETS' })
+        ]);
+        break;
+      }
+      case 'FETCH_TEAM_PRESETS': {
+        try {
+          const res = await fetch('/api/agents/presets');
+          const data = await readJsonResponse(res, '팀 프리셋 조회');
+          if (res.ok && data.ok) {
+            teamPresets.value = Array.isArray(data.presets) ? data.presets : [];
+            currentTeamExport.value = data.currentTeam || null;
+          }
+        } catch (_) {}
+        break;
+      }
+      case 'APPLY_TEAM_BATCH': {
+        presetApplying.value = true;
+        try {
+          const res = await fetch('/api/agents/apply-batch', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload || {})
+          });
+          const data = await readJsonResponse(res, '팀 일괄 생성');
+          if (!res.ok || !data.ok) {
+            lastError.value = data.error || '팀 일괄 생성 실패';
+          } else {
+            lastError.value = '';
+            applyRosterPayload(data);
+            await dispatchAction({ type: 'FETCH_TEAM_PRESETS' });
+          }
+        } finally {
+          presetApplying.value = false;
+        }
         break;
       }
       case 'FETCH_AGENTS': {
@@ -1066,6 +1143,79 @@ export const useOfficeStore = defineStore('office', () => {
         }
         break;
       }
+      case 'HIRE_AND_DISPATCH_AGENT': {
+        const cleanId = typeof (payload && payload.id) === 'string' ? payload.id.trim() : '';
+        const cleanName = typeof (payload && payload.name) === 'string' ? payload.name.trim() : '';
+        const cleanRole = typeof (payload && payload.role) === 'string' ? payload.role.trim() : '';
+        const firstPrompt = typeof (payload && payload.prompt) === 'string' ? payload.prompt.trim() : '';
+        const fromAgentId = (payload && payload.fromAgentId) || selectedAgentId.value || 'Master';
+        if (!cleanId) break;
+
+        await dispatchAction({
+          type: 'CREATE_AGENT',
+          payload: {
+            id: cleanId,
+            name: cleanName || cleanId,
+            role: cleanRole,
+            instructions: Array.isArray(payload && payload.instructions)
+              ? payload.instructions.join('\n')
+              : ((payload && payload.instructions) || ''),
+            quickPrompts: Array.isArray(payload && payload.quickPrompts) ? payload.quickPrompts : [],
+            createRuleFile: true
+          }
+        });
+
+        const createdExists = Boolean(
+          agents.value[cleanId] || (allAgents.value || []).some(a => a && a.id === cleanId)
+        );
+        if (!createdExists) break;
+
+        if (firstPrompt) {
+          await dispatchAction({
+            type: 'DISPATCH_AGENT_TASK',
+            payload: { agentId: cleanId, prompt: firstPrompt, fromAgentId }
+          });
+        } else {
+          await dispatchAction({ type: 'SELECT_AGENT', payload: { agentId: cleanId } });
+        }
+        break;
+      }
+      case 'STAGE_AGENT_PROMPT': {
+        const targetId = payload && payload.agentId;
+        const text = typeof (payload && payload.prompt) === 'string' ? payload.prompt : '';
+        if (!targetId) break;
+        await dispatchAction({ type: 'SELECT_AGENT', payload: { agentId: targetId } });
+        pendingPromptDraft.value = { agentId: targetId, text, nonce: Date.now() };
+        break;
+      }
+      case 'DISPATCH_AGENT_TASK': {
+        const targetId = payload && payload.agentId;
+        const cleanPrompt = typeof (payload && payload.prompt) === 'string' ? payload.prompt.trim() : '';
+        const fromId = (payload && payload.fromAgentId) || selectedAgentId.value || 'Master';
+        if (!targetId || !cleanPrompt) break;
+        await dispatchAction({ type: 'SELECT_AGENT', payload: { agentId: targetId } });
+        if (fromId && fromId !== targetId) {
+          spawnPacket(fromId, targetId, '위임', '#3b82f6');
+        }
+        const targetAg = officeAgents.value.find(a => a && a.id === targetId);
+        const caps = providerCapabilities.value || {};
+        const prefs = promptPrefs.value || {};
+        const createNew = Boolean(prefs.createNewSession);
+        await dispatchAction({
+          type: 'SEND_PROMPT',
+          payload: {
+            agentId: targetId,
+            convId: createNew ? '' : ((targetAg && targetAg.convId) || ''),
+            modelId: prefs.modelId || caps.defaultModelId,
+            effort: prefs.effort || caps.defaultEffort,
+            mode: prefs.mode || caps.defaultMode,
+            skipPermissions: true,
+            prompt: cleanPrompt,
+            createNew
+          }
+        });
+        break;
+      }
       case 'SEND_PROMPT': {
         const reqBody = payload || {};
         const targetAgentId = reqBody.agentId || selectedAgentId.value;
@@ -1207,6 +1357,9 @@ export const useOfficeStore = defineStore('office', () => {
     allAgents,
     activeAgentIds,
     rosterLoading,
+    teamPresets,
+    currentTeamExport,
+    presetApplying,
     officeAgents,
     sessions,
     manualMapping,
@@ -1223,6 +1376,7 @@ export const useOfficeStore = defineStore('office', () => {
     activeStream,
     activeRawStreamLogs,
     submittingByAgent,
+    pendingPromptDraft,
     promptPrefs,
     activeModal,
     handoverResult,

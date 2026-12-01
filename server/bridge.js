@@ -23,8 +23,11 @@ const {
   updateWorkspaceRulesDir,
   saveWorkspaceRoster,
   createWorkspaceAgent,
+  applyTeamBatch,
+  exportTeamConfig,
   removeWorkspaceAgent
 } = require('./agentRegistry');
+const { listTeamPresets } = require('./teamPresets');
 const { translateErrorByRules, explainErrorWithProvider } = require('./errorTranslator');
 
 // 기본 포트 3110 사용 (포트 충돌 방지)
@@ -482,6 +485,7 @@ function buildSnapshot(providerId = activeProviderId) {
     const baseMeta = {
       name: agentDef.name || id,
       role: agentDef.role || '실무 에이전트',
+      quickPrompts: Array.isArray(agentDef.quickPrompts) ? agentDef.quickPrompts : [],
       agentSource: agentDef.source || 'preset',
       isLead: Boolean(agentDef.isLead),
       domainPath: agentDef.domainPath || `${workspaceRoster.rulesDir}/${id}/RULE.md`,
@@ -1290,6 +1294,35 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
+  // 4-5. 범용 팀 프리셋 목록 및 현재 팀 구성(Export) 조회
+  if (req.method === 'GET' && urlPath === '/api/agents/presets') {
+    try {
+      const ws = getTargetWorkspace();
+      sendJson(res, 200, {
+        ok: true,
+        presets: listTeamPresets(),
+        currentTeam: exportTeamConfig(CONFIG_FILE, ws, getRosterOpts())
+      });
+    } catch (e) {
+      sendJson(res, 400, { ok: false, error: e.message });
+    }
+    return;
+  }
+
+  // 4-6. 프리셋/JSON 기반 다수 에이전트 일괄 생성 및 팀 편성
+  if (req.method === 'POST' && urlPath === '/api/agents/apply-batch') {
+    try {
+      const body = await readRequestBody(req);
+      const ws = getTargetWorkspace();
+      workspaceRoster = await applyTeamBatch(CONFIG_FILE, ws, body, getRosterOpts());
+      broadcastSnapshot();
+      sendJson(res, 200, { ok: true, ...workspaceRoster });
+    } catch (e) {
+      sendJson(res, 400, { ok: false, error: e.message });
+    }
+    return;
+  }
+
   // 5. 사용 가능한 모델 목록 조회
   if (req.method === 'GET' && urlPath === '/api/models') {
     const refresh = parsedUrl.searchParams.get('refresh') === '1';
@@ -1461,6 +1494,40 @@ const server = http.createServer(async (req, res) => {
         runtime.abortedSessions.delete(targetConvId);
       }
 
+      // 새 세션 시작 시 Antigravity/Codex 모두 선택된 담당자 지침 파일 및 팀 위임 규약을 참조하도록 1줄 컨텍스트 부착
+      let execPrompt = cleanPrompt;
+      const agentCwd = resolveAgentWorkspace(agentId);
+      if (!targetConvId && agentSnap) {
+        const ctxParts = [];
+        const roleLabel = agentSnap.role ? ` (${agentSnap.role})` : '';
+        ctxParts.push(`담당 역할: ${agentSnap.name || agentId}${roleLabel}`);
+
+        if (agentSnap.domainPath && !agentSnap.domainPath.includes('(')) {
+          const absRulePath = path.isAbsolute(agentSnap.domainPath)
+            ? agentSnap.domainPath
+            : path.join(getTargetWorkspace(), agentSnap.domainPath);
+          if (fs.existsSync(absRulePath)) {
+            ctxParts.push(`지침 파일: ${agentSnap.domainPath}을 먼저 읽고 이 역할 기준으로 수행하세요`);
+          }
+        }
+
+        if (agentSnap.isLead || agentId.toLowerCase() === 'master') {
+          const specialists = Object.values(snap.agents || {})
+            .filter(a => a && a.id && a.id !== agentId && !a.isLead && !a.isDynamicWorker)
+            .map(a => `${a.id}(${a.name || a.id}: ${a.role || ''})`)
+            .slice(0, 8);
+          if (specialists.length > 0) {
+            ctxParts.push(`팀원: ${specialists.join(', ')}`);
+            ctxParts.push('업무 분배·전략 요청 시 각 단계 아래에 [위임: 에이전트ID | 전달할 구체적 지시문] 줄을 함께 출력하세요');
+          }
+          ctxParts.push('기존 팀원으로 부족한 신규 역할이 필요하면 [에이전트 추가: 영문ID | 표시이름 | 역할요약 | 첫지시문] 줄을 함께 출력하세요');
+        }
+
+        if (ctxParts.length > 1 || (agentSnap.domainPath && !agentSnap.domainPath.includes('('))) {
+          execPrompt = `[${ctxParts.join(' | ')}]\n${cleanPrompt}`;
+        }
+      }
+
       const job = provider.startPromptJob({
         agentId,
         convId: targetConvId,
@@ -1469,7 +1536,8 @@ const server = http.createServer(async (req, res) => {
         mode: normalized.mode,
         skipPermissions: skipPermissions !== false,
         prompt: cleanPrompt,
-        cwd: resolveAgentWorkspace(agentId),
+        execPrompt,
+        cwd: agentCwd,
         mappingFile,
         runningJobs: runtime.runningJobs,
         finishedJobs: runtime.finishedJobs,

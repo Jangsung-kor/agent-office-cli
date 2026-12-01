@@ -1,7 +1,7 @@
 # agent-office-cli 작업 인수인계서 (HANDOVER)
 
-- **최종 갱신일**: 2026-11-26
-- **기준 커밋**: `45d14ff` (`origin/main`)
+- **최종 갱신일**: 2026-12-01
+- **기준 커밋**: `676cf56` (`origin/main`) + 2026-12-01 팀 오케스트레이션 1~3단계 구현 반영
 - **프로젝트**: `agent-office-cli` (Vue 3 + Vite 4 + Node.js HTTP/SSE Bridge)
 - **관련 문서**: [AGENTS.md](./AGENTS.md) · [SPEC.md](./SPEC.md) · [GUIDE.md](./GUIDE.md) · [docs/roadmap/README.md](./docs/roadmap/README.md)
 
@@ -21,6 +21,17 @@
 ---
 
 ## 2. 최근 구현 및 해결 이력
+
+### 2026-12-01: 범용 팀 구성 · 중앙 `Master` 오케스트레이션(1~3단계) · UX 개선
+- **1단계 (팀 프리셋 · 한글 표시명 · 예시 칩 · 빈 폴더 `AGENTS.md` 초기화)**:
+  - [server/teamPresets.js](./server/teamPresets.js), [shared/teamBuilder.mjs](./shared/teamBuilder.mjs), [server/agentRegistry.js](./server/agentRegistry.js), [src/components/TeamRosterModal.vue](./src/components/TeamRosterModal.vue)에 `빠른 구성`(콘텐츠·소프트웨어·리서치·JSON 팀 불러오기 4버튼) 및 `고급 구성`(`사용자 정의` Enter/버튼 확정 생성 + 역할 요약 연동 자동 지침·예시 채우기) 구현.
+  - 빈 폴더 일괄 생성 시 루트 `AGENTS.md` 자동 생성(기존 파일 미덮어쓰기), [server/bridge.js](./server/bridge.js) 및 [server/transcript.js](./server/transcript.js)에서 Antigravity·Codex 공용 새 세션 역할 지침 프리픽스 주입·정리, [src/components/PromptConsole.vue](./src/components/PromptConsole.vue) 원클릭 예시 칩(`방식 1`) 추가.
+- **2·3단계 (실시간 담당자 추천 · `Master` 원클릭 위임/증원 카드)**:
+  - [shared/teamBuilder.mjs](./shared/teamBuilder.mjs), [src/stores/officeStore.js](./src/stores/officeStore.js), [src/components/PromptConsole.vue](./src/components/PromptConsole.vue), [src/components/AgentChatPanel.vue](./src/components/AgentChatPanel.vue)에 입력 문구 기반 담당자 추천 배너, `[위임: ...]` 원클릭 실행 카드, `[에이전트 추가: ...]` 증원 제안 카드(`HIRE_AND_DISPATCH_AGENT` + `AGENTS.md` 표 동기화) 구현.
+- **세션·선택·복사·헤더 UX 개선**:
+  - [src/stores/officeStore.js](./src/stores/officeStore.js) 워크스페이스별 `selectedAgentId` 영속화 및 스냅샷 무단 덮어쓰기 방지.
+  - [src/App.vue](./src/App.vue), [server/transcript.js](./server/transcript.js), [server/providers/codexProvider.js](./server/providers/codexProvider.js) 경로별 세션 `<optgroup>` 분리 및 `transcript.jsonl`/Codex 헤더 보조 경로 파싱.
+  - [src/components/AgentChatPanel.vue](./src/components/AgentChatPanel.vue) `[RESPONSE]` 마크다운+HTML 동시 `복사` 버튼 추가, [src/components/OfficeHudHeader.vue](./src/components/OfficeHudHeader.vue) 미동작 계정 배지 제거, [AGENTS.md](./AGENTS.md) UI 텍스트 최소화 원칙 추가.
 
 ### 2026-11-26: 멀티 프로바이더 · 토큰 기간 집계 · 세션 관리 (`45d14ff`)
 - **멀티 프로바이더(`Antigravity` / `Codex`) 어댑터**

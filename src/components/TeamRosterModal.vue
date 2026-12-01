@@ -96,7 +96,10 @@
                 @change="toggleAgent(ag.id)"
               />
               <span :class="['source-badge', `src-${ag.source}`]">{{ sourceLabel(ag.source) }}</span>
-              <span class="ag-id mono">{{ ag.id }}</span>
+              <span class="ag-id mono">
+                {{ ag.name || ag.id }}
+                <span v-if="ag.name && ag.name !== ag.id" class="ag-sub-id">({{ ag.id }})</span>
+              </span>
               <span class="ag-role">{{ ag.role }}</span>
               <span class="ag-path mono">{{ ag.domainPath }}</span>
               <button
@@ -110,6 +113,206 @@
                 제거
               </button>
               <span v-else class="row-action-placeholder"></span>
+            </div>
+          </div>
+        </section>
+
+        <!-- 1-2. 팀 일괄 구성 (빠른 구성 / 고급 구성 분리) -->
+        <section v-if="!isMultiProject || canInitEmptyWorkspace" class="section-block">
+          <div class="section-head">
+            <div class="batch-mode-tabs">
+              <button
+                type="button"
+                :class="['batch-mode-tab', { 'is-active': batchMode === 'quick' }]"
+                @click="switchBatchMode('quick')"
+              >
+                빠른 구성
+              </button>
+              <button
+                type="button"
+                :class="['batch-mode-tab', { 'is-active': batchMode === 'advanced' }]"
+                @click="switchBatchMode('advanced')"
+              >
+                고급 구성
+              </button>
+            </div>
+            <div class="head-btns">
+              <button
+                type="button"
+                class="btn btn-xs"
+                :disabled="!rosterData.currentTeamExport"
+                @click="copyCurrentTeamJson"
+              >
+                {{ teamCopied ? '복사됨' : '현재 팀 JSON 복사' }}
+              </button>
+              <button
+                v-if="batchDraftAgents.length > 0"
+                type="button"
+                class="btn btn-xs"
+                @click="clearBatchDraft"
+              >
+                초기화
+              </button>
+            </div>
+          </div>
+
+          <!-- 빠른 구성: 콘텐츠 / 소프트웨어 / 리서치 / 팀 불러오기 (4개 버튼) -->
+          <template v-if="batchMode === 'quick'">
+            <div class="quick-option-grid">
+              <button
+                v-for="preset in (rosterData.presets || [])"
+                :key="preset.id"
+                type="button"
+                :class="['quick-option-btn', { 'is-selected': selectedPresetId === preset.id }]"
+                @click="selectQuickPreset(preset.id)"
+              >
+                <span class="quick-opt-title">{{ preset.title }}</span>
+                <span class="quick-opt-count">{{ preset.agents.length }}명</span>
+              </button>
+              <button
+                type="button"
+                :class="['quick-option-btn', { 'is-selected': selectedPresetId === '__import__' }]"
+                @click="selectQuickPreset('__import__')"
+              >
+                <span class="quick-opt-title">팀 불러오기</span>
+                <span class="quick-opt-count">JSON</span>
+              </button>
+            </div>
+
+            <div v-if="selectedPresetId === '__import__'" class="json-import-box">
+              <textarea
+                v-model="jsonImportText"
+                class="text-area mono"
+                rows="3"
+                placeholder='{"agents":[...]}'
+              ></textarea>
+              <div class="create-footer-row">
+                <span v-if="jsonImportError" class="preset-err">{{ jsonImportError }}</span>
+                <span v-else class="preview-note"></span>
+                <button type="button" class="btn btn-xs btn-primary" @click="loadJsonToDraft">
+                  불러오기
+                </button>
+              </div>
+            </div>
+          </template>
+
+          <!-- 고급 구성: 사용자 정의 (Enter 키 또는 버튼 클릭 시에만 아래 목록 업데이트) -->
+          <template v-else>
+            <div class="custom-team-box">
+              <div class="custom-head-row">
+                <span class="custom-mode-badge">사용자 정의</span>
+                <label class="field-label" for="customTeamNameInput">
+                  팀 이름·목적을 입력한 뒤 Enter 키 또는 [팀원 구성하기] 버튼을 누르세요.
+                </label>
+              </div>
+              <div class="preset-picker-row">
+                <input
+                  id="customTeamNameInput"
+                  v-model="customTeamName"
+                  type="text"
+                  class="text-input"
+                  placeholder="예: 블로그 체험단 운영팀, 쇼핑몰 고객응대팀, 유튜브 쇼츠 제작팀, 가계부 관리"
+                  @keydown.enter.prevent="generateCustomTeam"
+                />
+                <button
+                  type="button"
+                  class="btn btn-xs btn-primary"
+                  :disabled="!customTeamName.trim()"
+                  @click="generateCustomTeam"
+                >
+                  팀원 구성하기
+                </button>
+              </div>
+            </div>
+
+            <div v-if="selectedPresetDesc" class="preset-desc">{{ selectedPresetDesc }}</div>
+          </template>
+
+          <div v-if="batchDraftAgents.length > 0" class="batch-editor">
+            <div v-for="(item, idx) in batchDraftAgents" :key="idx" class="batch-row">
+              <div class="batch-row-main">
+                <input
+                  v-model="item.id"
+                  type="text"
+                  class="text-input mono batch-id"
+                  placeholder="영문 ID"
+                  title="내부 식별자 (영문/숫자/_/-)"
+                />
+                <input
+                  v-model="item.name"
+                  type="text"
+                  class="text-input batch-name"
+                  placeholder="표시 이름 (한글 가능)"
+                />
+                <input
+                  v-model="item.role"
+                  type="text"
+                  class="text-input batch-role"
+                  placeholder="역할 요약 (입력 시 아래 지침·예시가 자동 생성됩니다)"
+                  @input="onBatchRoleInput(item)"
+                />
+                <button
+                  type="button"
+                  class="btn btn-xs btn-remove"
+                  @click="removeBatchRow(idx)"
+                >
+                  삭제
+                </button>
+              </div>
+
+              <div class="batch-details-grid">
+                <div class="batch-detail-col">
+                  <div class="batch-detail-head">
+                    <span class="field-label">핵심 업무 지침</span>
+                  </div>
+                  <textarea
+                    v-model="item.instructionsText"
+                    class="text-area batch-quick"
+                    rows="2"
+                    placeholder="담당자의 업무 지침 (역할 요약 입력 시 자동 채워지며 직접 수정 가능)"
+                    @input="onBatchDetailsManualInput(item)"
+                  ></textarea>
+                </div>
+                <div class="batch-detail-col">
+                  <div class="batch-detail-head">
+                    <span class="field-label">자주 쓰는 작업 예시 (줄바꿈 구분)</span>
+                    <button
+                      v-if="item.role && item.role.trim()"
+                      type="button"
+                      class="btn-link-reset"
+                      title="현재 역할 요약을 기준으로 지침과 예시 작업을 다시 채웁니다"
+                      @click="refillDetailsFromRole(item)"
+                    >
+                      역할 기준 다시 채우기
+                    </button>
+                  </div>
+                  <textarea
+                    v-model="item.quickPromptsText"
+                    class="text-area batch-quick"
+                    rows="2"
+                    placeholder="자주 쓰는 작업 예시 (줄바꿈으로 구분, 최대 5개)"
+                    @input="onBatchDetailsManualInput(item)"
+                  ></textarea>
+                </div>
+              </div>
+            </div>
+
+            <div class="create-footer-row">
+              <label class="checkbox-label">
+                <input v-model="batchOverwrite" type="checkbox" />
+                <span>기존 규칙 파일이 있으면 덮어쓰기</span>
+              </label>
+              <div class="head-btns">
+                <button type="button" class="btn btn-xs" @click="addBatchRow">+ 행 추가</button>
+                <button
+                  type="button"
+                  class="btn btn-sm btn-primary"
+                  :disabled="batchDraftAgents.length === 0 || rosterData.presetApplying || rosterData.loading"
+                  @click="submitBatchApply"
+                >
+                  {{ rosterData.presetApplying ? '생성 중...' : `팀 일괄 생성 및 적용 (${batchDraftAgents.length}명)` }}
+                </button>
+              </div>
             </div>
           </div>
         </section>
@@ -194,7 +397,7 @@
           </template>
 
           <template v-else>
-            <div class="create-grid-3">
+            <div class="create-grid-4">
               <div class="form-field">
                 <label class="field-label">에이전트 ID (영문/숫자/_/-)</label>
                 <input
@@ -202,6 +405,15 @@
                   type="text"
                   class="text-input mono"
                   placeholder="예: reviewer"
+                />
+              </div>
+              <div class="form-field">
+                <label class="field-label">표시 이름 (한글 가능)</label>
+                <input
+                  v-model="newAgent.name"
+                  type="text"
+                  class="text-input"
+                  placeholder="예: 리뷰 담당"
                 />
               </div>
               <div class="form-field">
@@ -266,6 +478,7 @@
 <script setup>
 import { ref, reactive, computed, watch } from 'vue';
 import BaseModal from '@/components/BaseModal.vue';
+import { buildTeamFromTitle, buildDetailsFromRole } from '../../shared/teamBuilder.mjs';
 
 const props = defineProps({
   visible: {
@@ -289,18 +502,195 @@ const RULES_PRESETS = [
 ];
 
 const isMultiProject = computed(() => props.rosterData.workspaceMode === 'multi-project');
+const canInitEmptyWorkspace = computed(
+  () => isMultiProject.value && (props.rosterData.candidateProjects || []).length === 0
+);
 
 const draftSelectedIds = ref([]);
 const draftRulesDir = ref('.agents/rules');
 const selectedCandidatePath = ref('');
+const batchMode = ref('quick');
+const selectedPresetId = ref('');
+const customTeamName = ref('');
+const generatedCustomTeamName = ref('');
+const batchDraftAgents = ref([]);
+const batchOverwrite = ref(false);
+const jsonImportText = ref('');
+const jsonImportError = ref('');
+const teamCopied = ref(false);
+
 const newAgent = reactive({
   id: '',
+  name: '',
   role: '',
   instructions: '',
   projectPath: '',
   multiRuleFormat: 'none',
   singleRuleFormat: 'md'
 });
+
+const selectedPresetDesc = computed(() => {
+  if (batchMode.value === 'advanced') {
+    return generatedCustomTeamName.value
+      ? `"${generatedCustomTeamName.value}" 기준으로 구성된 팀원입니다. 각 행의 ID·이름·역할 요약과 아래 설명을 자유롭게 수정하세요.`
+      : '팀 이름·목적을 입력한 뒤 Enter 또는 [팀원 구성하기]를 누르면 필요한 인원과 역할이 생성됩니다.';
+  }
+  if (selectedPresetId.value === '__import__') {
+    return '다른 프로젝트나 PC에서 복사한 팀 JSON 구성을 붙여넣어 그대로 불러옵니다.';
+  }
+  const found = (props.rosterData.presets || []).find(p => p.id === selectedPresetId.value);
+  return found ? found.description : '';
+});
+
+function toBatchDraftRow(item) {
+  const quickList = Array.isArray(item.quickPrompts) ? item.quickPrompts : [];
+  const rawInst = Array.isArray(item.instructions)
+    ? item.instructions.join('\n')
+    : (typeof item.instructions === 'string' ? item.instructions : '');
+  const autoDetails = (!rawInst.trim() || quickList.length === 0) && item.role
+    ? buildDetailsFromRole(item.role, item.name || item.id)
+    : null;
+  return {
+    id: item.id || '',
+    name: item.name || item.id || '',
+    role: item.role || '',
+    instructionsText: rawInst.trim() || (autoDetails ? autoDetails.instructions.join('\n') : ''),
+    quickPromptsText: (quickList.length > 0 ? quickList : (autoDetails ? autoDetails.quickPrompts : [])).join('\n'),
+    detailsManuallyEdited: false
+  };
+}
+
+function switchBatchMode(nextMode) {
+  if (batchMode.value === nextMode) return;
+  batchMode.value = nextMode;
+  jsonImportError.value = '';
+  if (nextMode === 'quick') {
+    loadPresetToDraft();
+  } else {
+    batchDraftAgents.value = generatedCustomTeamName.value
+      ? buildTeamFromTitle(generatedCustomTeamName.value).map(toBatchDraftRow)
+      : [];
+  }
+}
+
+function selectQuickPreset(id) {
+  selectedPresetId.value = id;
+  loadPresetToDraft();
+}
+
+function loadPresetToDraft() {
+  jsonImportError.value = '';
+  if (selectedPresetId.value === '__import__') {
+    batchDraftAgents.value = [];
+    return;
+  }
+  const found = (props.rosterData.presets || []).find(p => p.id === selectedPresetId.value);
+  if (!found) {
+    batchDraftAgents.value = [];
+    return;
+  }
+  batchDraftAgents.value = (found.agents || []).map(toBatchDraftRow);
+}
+
+function generateCustomTeam() {
+  const clean = customTeamName.value.trim();
+  if (!clean) return;
+  generatedCustomTeamName.value = clean;
+  batchDraftAgents.value = buildTeamFromTitle(clean).map(toBatchDraftRow);
+}
+
+function onBatchRoleInput(item) {
+  if (!item || item.detailsManuallyEdited) return;
+  const details = buildDetailsFromRole(item.role, item.name || item.id);
+  item.instructionsText = details.instructions.join('\n');
+  item.quickPromptsText = details.quickPrompts.join('\n');
+}
+
+function onBatchDetailsManualInput(item) {
+  if (item) item.detailsManuallyEdited = true;
+}
+
+function refillDetailsFromRole(item) {
+  if (!item) return;
+  const details = buildDetailsFromRole(item.role, item.name || item.id);
+  item.instructionsText = details.instructions.join('\n');
+  item.quickPromptsText = details.quickPrompts.join('\n');
+  item.detailsManuallyEdited = false;
+}
+
+function clearBatchDraft() {
+  selectedPresetId.value = '';
+  customTeamName.value = '';
+  generatedCustomTeamName.value = '';
+  jsonImportError.value = '';
+  batchDraftAgents.value = [];
+}
+
+function addBatchRow() {
+  batchDraftAgents.value = batchDraftAgents.value.concat({
+    id: '',
+    name: '',
+    role: '',
+    instructionsText: '',
+    quickPromptsText: '',
+    detailsManuallyEdited: false
+  });
+}
+
+function removeBatchRow(idx) {
+  batchDraftAgents.value = batchDraftAgents.value.filter((_, i) => i !== idx);
+}
+
+async function copyCurrentTeamJson() {
+  const data = props.rosterData.currentTeamExport;
+  if (!data) return;
+  try {
+    await navigator.clipboard.writeText(JSON.stringify(data, null, 2));
+    teamCopied.value = true;
+    setTimeout(() => {
+      teamCopied.value = false;
+    }, 1500);
+  } catch (_) {}
+}
+
+function loadJsonToDraft() {
+  jsonImportError.value = '';
+  try {
+    const parsed = JSON.parse(jsonImportText.value || '');
+    const list = Array.isArray(parsed) ? parsed : (Array.isArray(parsed && parsed.agents) ? parsed.agents : null);
+    if (!list || list.length === 0) {
+      jsonImportError.value = '유효한 agents 배열이 포함되어 있지 않습니다.';
+      return;
+    }
+    selectedPresetId.value = '';
+    batchDraftAgents.value = list.map(toBatchDraftRow);
+  } catch (e) {
+    jsonImportError.value = `JSON 파싱 오류: ${e.message}`;
+  }
+}
+
+function submitBatchApply() {
+  if (batchDraftAgents.value.length === 0) return;
+  const payloadAgents = batchDraftAgents.value.map(row => ({
+    id: (row.id || '').trim(),
+    name: (row.name || '').trim(),
+    role: (row.role || '').trim(),
+    instructions: String(row.instructionsText || '')
+      .split(/\r?\n/)
+      .map(s => s.trim())
+      .filter(Boolean),
+    quickPrompts: String(row.quickPromptsText || '')
+      .split(/\r?\n/)
+      .map(s => s.trim())
+      .filter(Boolean)
+  }));
+  emitAction('APPLY_TEAM_BATCH', {
+    agents: payloadAgents,
+    overwrite: batchOverwrite.value,
+    rulesDir: draftRulesDir.value
+  });
+  draftSelectedIds.value = payloadAgents.map(a => a.id).filter(Boolean);
+}
 
 watch(
   () => props.visible,
@@ -417,6 +807,7 @@ function submitNewAgent() {
   const ruleFormat = isMultiProject.value ? newAgent.multiRuleFormat : newAgent.singleRuleFormat;
   emitAction('CREATE_AGENT', {
     id: cleanId,
+    name: (newAgent.name || '').trim(),
     role: newAgent.role,
     instructions: newAgent.instructions,
     projectPath: isMultiProject.value ? newAgent.projectPath.trim() : '',
@@ -425,6 +816,7 @@ function submitNewAgent() {
     rulesDir: draftRulesDir.value
   });
   newAgent.id = '';
+  newAgent.name = '';
   newAgent.role = '';
   newAgent.instructions = '';
   newAgent.projectPath = '';
@@ -607,6 +999,12 @@ function removeCustomAgent(id) {
   color: $text-primary;
 }
 
+.ag-sub-id {
+  font-size: 10.5px;
+  font-weight: 400;
+  color: $text-muted;
+}
+
 .ag-role {
   font-size: 12px;
   color: $text-secondary;
@@ -633,6 +1031,200 @@ function removeCustomAgent(id) {
   display: grid;
   grid-template-columns: 1fr 1.2fr 1.2fr;
   gap: 10px;
+}
+
+.create-grid-4 {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1.2fr 1.2fr;
+  gap: 10px;
+}
+
+.quick-option-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.quick-option-btn {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 7px 9px;
+  background-color: $bg-input;
+  border: 1px solid $border-strong;
+  border-radius: 4px;
+  color: $text-secondary;
+  font-size: 11.5px;
+  cursor: pointer;
+
+  &:hover {
+    border-color: $state-working;
+    color: $text-primary;
+  }
+
+  &.is-selected {
+    background-color: $navy-accent;
+    border-color: $navy-border;
+    color: $text-primary;
+  }
+}
+
+.quick-opt-title {
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.quick-opt-count {
+  font-family: $font-mono;
+  font-size: 10px;
+  color: $text-muted;
+  flex-shrink: 0;
+}
+
+.preset-picker-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.preset-desc {
+  font-size: 11.5px;
+  color: $text-secondary;
+}
+
+.batch-mode-tabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.batch-mode-tab {
+  padding: 4px 10px;
+  border-radius: 4px;
+  border: 1px solid $border-strong;
+  background-color: $bg-input;
+  color: $text-secondary;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+
+  &:hover {
+    color: $text-primary;
+  }
+
+  &.is-active {
+    background-color: $navy-accent;
+    border-color: $navy-border;
+    color: $text-primary;
+  }
+}
+
+.custom-head-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.custom-mode-badge {
+  padding: 2px 7px;
+  border-radius: 3px;
+  background-color: rgba(56, 189, 248, 0.14);
+  border: 1px solid rgba(56, 189, 248, 0.35);
+  color: $term-blue;
+  font-size: 10.5px;
+  font-weight: 700;
+}
+
+.custom-team-box {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 8px 10px;
+  background-color: $bg-input;
+  border: 1px solid $border-subtle;
+  border-radius: 4px;
+}
+
+.json-import-box {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.preset-err {
+  font-size: 11px;
+  color: $term-danger;
+}
+
+.batch-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px;
+  background-color: $bg-input;
+  border: 1px solid $border-subtle;
+  border-radius: 4px;
+}
+
+.batch-row {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid $border-subtle;
+
+  &:last-of-type {
+    padding-bottom: 2px;
+    border-bottom: none;
+  }
+}
+
+.batch-row-main {
+  display: grid;
+  grid-template-columns: 110px 130px 1fr auto;
+  gap: 6px;
+  align-items: center;
+}
+
+.batch-quick {
+  font-size: 11px;
+}
+
+.batch-details-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.batch-detail-col {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.batch-detail-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.btn-link-reset {
+  background: transparent;
+  border: none;
+  padding: 0;
+  color: $term-blue;
+  font-size: 10.5px;
+  cursor: pointer;
+
+  &:hover {
+    text-decoration: underline;
+  }
 }
 
 .preview-note {

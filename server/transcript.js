@@ -569,6 +569,7 @@ function extractPromptSummaryAndRaw(rawContent) {
     .replace(/<SYSTEM_MESSAGE>[\s\S]*?<\/SYSTEM_MESSAGE>/gi, '')
     .replace(/<USER_REQUEST>\s*/gi, '')
     .replace(/\s*<\/USER_REQUEST>/gi, '')
+    .replace(/^\[담당 역할:[^\r\n]*\]\s*/m, '')
     .trim();
 
   if (!cleaned) return { raw: '-', summary: '-', preview: '-' };
@@ -731,6 +732,149 @@ function findCliTranscriptPath(convId) {
 }
 
 /**
+ * tool_calls 인자 문자열의 이중 따옴표·이스케이프 제거
+ * @author Jangsung
+ * @param {*} val
+ * @return {String}
+ */
+function unquoteToolArgPath(val) {
+  if (typeof val !== 'string') return '';
+  let s = val.trim();
+  if ((s.startsWith('"') && s.endsWith('"')) || (s.startsWith("'") && s.endsWith("'"))) {
+    try {
+      const parsed = JSON.parse(s);
+      if (typeof parsed === 'string') s = parsed.trim();
+    } catch (_) {
+      s = s.slice(1, -1).trim();
+    }
+  }
+  return s;
+}
+
+/**
+ * 시스템·에이전트 내부 저장소 경로(프로젝트 워크스페이스가 아닌 경로) 여부 확인
+ * @author Jangsung
+ * @param {String} targetPath
+ * @return {Boolean}
+ */
+function isIgnoredSystemPath(targetPath) {
+  const norm = String(targetPath || '').replace(/\//g, '\\').toLowerCase();
+  return (
+    norm.includes('\\.gemini\\') ||
+    norm.includes('\\appdata\\') ||
+    norm.includes('\\windows\\') ||
+    norm.includes('\\program files')
+  );
+}
+
+/**
+ * 파일·디렉터리 경로로부터 소속 프로젝트 루트 경로 추론
+ * @author Jangsung
+ * @param {String} rawPath
+ * @param {Object|null} historyIndex
+ * @return {String|null}
+ */
+function resolveProjectRootFromPath(rawPath, historyIndex) {
+  const clean = unquoteToolArgPath(rawPath);
+  if (!clean || !(path.isAbsolute(clean) || /^[a-zA-Z]:[\\/]/.test(clean))) return null;
+
+  let resolved;
+  try {
+    resolved = path.resolve(clean);
+  } catch (_) {
+    return null;
+  }
+  if (isIgnoredSystemPath(resolved)) return null;
+
+  const targetKey = normalizeFsPathKey(resolved);
+  if (historyIndex && historyIndex.byWorkspace && targetKey) {
+    let bestMatch = null;
+    let bestLen = -1;
+    for (const [wsKey, entry] of historyIndex.byWorkspace.entries()) {
+      if (
+        (targetKey === wsKey || targetKey.startsWith(`${wsKey}\\`) || targetKey.startsWith(`${wsKey}/`)) &&
+        wsKey.length > bestLen
+      ) {
+        bestLen = wsKey.length;
+        bestMatch = entry.workspacePath;
+      }
+    }
+    if (bestMatch) return bestMatch;
+  }
+
+  let cur = resolved;
+  try {
+    if (fs.existsSync(resolved) && !fs.statSync(resolved).isDirectory()) {
+      cur = path.dirname(resolved);
+    }
+  } catch (_) {
+    cur = path.dirname(resolved);
+  }
+
+  const MARKERS = ['.git', 'AGENTS.md', 'GEMINI.md', 'package.json', '.agents', '.gemini', 'Rules'];
+  const SKIP_DIR_NAMES = new Set(['.agents', '.gemini', 'rules', '.git']);
+  for (let depth = 0; depth < 7; depth++) {
+    const parent = path.dirname(cur);
+    if (!cur || parent === cur) break;
+    const baseLower = path.basename(cur).toLowerCase();
+    if (!SKIP_DIR_NAMES.has(baseLower)) {
+      for (const marker of MARKERS) {
+        try {
+          if (fs.existsSync(path.join(cur, marker))) {
+            return cur;
+          }
+        } catch (_) {}
+      }
+    }
+    cur = parent;
+  }
+  return null;
+}
+
+/**
+ * transcript.jsonl 스텝의 메타 블록 및 tool_calls 경로에서 실제 워크스페이스 경로 보조 추출
+ * @author Jangsung
+ * @param {String|null} logPath
+ * @param {Array<Object>} items
+ * @param {Object|null} historyIndex
+ * @return {String|null}
+ */
+function extractWorkspaceFromTranscriptItems(logPath, items, historyIndex = null) {
+  if (!Array.isArray(items) || items.length === 0) return null;
+  for (let i = 0; i < items.length; i++) {
+    const item = items[i];
+    if (!item) continue;
+    if (item.type === 'USER_INPUT') {
+      const raw = logPath ? resolveFullStepContent(logPath, item) : (typeof item.content === 'string' ? item.content : '');
+      if (raw) {
+        const activeMatch = raw.match(/Active Workspaces:\s*(?:\r?\n)+\s*-\s*([^\r\n<]+)/i);
+        const cwdMatch = raw.match(/Command Working Directory:\s*([^\r\n<]+)/i);
+        const candidate = (activeMatch && activeMatch[1]) || (cwdMatch && cwdMatch[1]) || '';
+        const clean = candidate.trim();
+        if (clean && (path.isAbsolute(clean) || /^[a-zA-Z]:[\\/]/.test(clean))) {
+          try {
+            return path.resolve(clean);
+          } catch (_) {
+            return clean;
+          }
+        }
+      }
+    }
+    if (item.type === 'PLANNER_RESPONSE' && Array.isArray(item.tool_calls)) {
+      for (let j = 0; j < item.tool_calls.length; j++) {
+        const tc = item.tool_calls[j];
+        const args = tc && tc.args && typeof tc.args === 'object' ? tc.args : null;
+        if (!args) continue;
+        const rawCandidate = args.Path || args.path || args.TargetFile || args.DirectoryPath || args.Cwd || '';
+        const root = resolveProjectRootFromPath(rawCandidate, historyIndex);
+        if (root) return root;
+      }
+    }
+  }
+  return null;
+}
+
+/**
  * 세션 로그 스텝에서 현재 상태, 말풍선, 도구, 최근 로그 추출
  * @author Jangsung
  * @param {String} convId
@@ -881,6 +1025,12 @@ function analyzeSessionActivity(convId, stat, headText, tailText, manualMapping,
 
   const tokenUsage = logPath ? readAntigravityTokenSummary(logPath, stat.size, stat.mtimeMs) : createEmptyTokenUsage();
 
+  let resolvedWorkspacePath = convMeta ? convMeta.workspacePath : null;
+  if (!resolvedWorkspacePath) {
+    resolvedWorkspacePath = extractWorkspaceFromTranscriptItems(logPath, headItems, historyIndex)
+      || extractWorkspaceFromTranscriptItems(logPath, tailItems, historyIndex);
+  }
+
   let startedMs = Infinity;
   for (let i = 0; i < headItems.length; i++) {
     if (headItems[i] && headItems[i].created_at) {
@@ -909,7 +1059,7 @@ function analyzeSessionActivity(convId, stat, headText, tailText, manualMapping,
     convId,
     origin: 'cli',
     role,
-    workspacePath: convMeta ? convMeta.workspacePath : null,
+    workspacePath: resolvedWorkspacePath,
     mtimeMs: stat.mtimeMs,
     startedAtIso,
     lastActiveIso,

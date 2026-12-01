@@ -750,11 +750,23 @@ function analyzeCodexSessionActivity(convId, stat, headText, tailText, manualMap
   tokenUsage.lastActiveIso = lastActiveIso;
   tokenUsage.durationMs = durationMs;
 
+  let resolvedWorkspacePath = convMeta ? convMeta.workspacePath : null;
+  if (!resolvedWorkspacePath && filePath) {
+    const hdr = readCodexSessionHeader(filePath, path.basename(filePath));
+    if (hdr && hdr.cwd) {
+      try {
+        resolvedWorkspacePath = path.resolve(hdr.cwd);
+      } catch (_) {
+        resolvedWorkspacePath = hdr.cwd;
+      }
+    }
+  }
+
   return {
     convId,
     origin: 'codex',
     role,
-    workspacePath: convMeta ? convMeta.workspacePath : null,
+    workspacePath: resolvedWorkspacePath,
     mtimeMs: stat.mtimeMs,
     startedAtIso,
     lastActiveIso,
@@ -995,6 +1007,7 @@ function startCodexPromptJob({
   effort,
   mode,
   prompt,
+  execPrompt,
   cwd,
   mappingFile,
   runningJobs,
@@ -1005,7 +1018,8 @@ function startCodexPromptJob({
   const safeMode = SANDBOX_MODES.includes(mode) ? mode : CAPABILITIES.defaultMode;
   const safeEffort = EFFORT_LEVELS.includes(effort) ? effort : CAPABILITIES.defaultEffort;
   const sandboxValue = safeMode === 'full-auto' ? 'danger-full-access' : safeMode;
-  const safePrompt = prompt.startsWith('-') ? ' ' + prompt : prompt;
+  const rawExecPrompt = (typeof execPrompt === 'string' && execPrompt.trim()) ? execPrompt.trim() : prompt;
+  const safePrompt = rawExecPrompt.startsWith('-') ? ' ' + rawExecPrompt : rawExecPrompt;
 
   const args = ['exec'];
   if (convId) {

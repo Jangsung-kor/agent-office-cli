@@ -119,6 +119,7 @@ function startAgyPromptJob({
   mode,
   skipPermissions = true,
   prompt,
+  execPrompt,
   cwd,
   mappingFile,
   runningJobs,
@@ -127,7 +128,8 @@ function startAgyPromptJob({
   onStreamEvent
 }) {
   // agy CLI는 -p 뒤에 다른 플래그가 오면 플래그를 프롬프트로 오인하므로 -p= 형태로 맨 마지막에 배치
-  const safePrompt = prompt.startsWith('-') ? ' ' + prompt : prompt;
+  const rawExecPrompt = (typeof execPrompt === 'string' && execPrompt.trim()) ? execPrompt.trim() : prompt;
+  const safePrompt = rawExecPrompt.startsWith('-') ? ' ' + rawExecPrompt : rawExecPrompt;
   const safeMode = ALLOWED_MODES.includes(mode) ? mode : 'plan';
   const { effectiveModel, effectiveEffort } = resolveModelAndEffort(modelId, effort);
 

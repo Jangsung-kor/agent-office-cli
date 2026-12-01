@@ -36,7 +36,7 @@
         <!-- B안 스타일 터미널 상단 타이틀 바 -->
         <header class="terminal-header">
           <span class="window-title">
-            {{ store.providerCapabilities.cliLabel || 'agy-cli' }} — {{ currentAgent.id }} ({{ currentAgent.role }})
+            {{ store.providerCapabilities.cliLabel || 'agy-cli' }} — {{ currentAgent.name || currentAgent.id }} ({{ currentAgent.role }})
           </span>
           <div class="window-meta">
             <div ref="healthGuideRef" class="health-guide-wrap">
@@ -123,9 +123,28 @@
           <div v-if="!currentAgent.isDynamicWorker" class="session-mapper">
             <select v-model="selectedMapConvId" class="map-select">
               <option value="">CLI 세션 매핑 선택...</option>
-              <option v-for="s in selectableSessions" :key="s.convId" :value="s.convId">
-                {{ s.isWorking ? '[작업중] ' : '' }}[{{ s.role || '미할당' }}] {{ s.convId.slice(0, 8) }} ({{ s.fileSizeMB }}MB) - {{ (s.alias || s.titlePreview || '').slice(0, 22) }}
-              </option>
+              <optgroup
+                v-if="sessionGroups.current.length > 0"
+                :label="`현재 경로 · ${sessionGroups.currentLabel}`"
+              >
+                <option v-for="s in sessionGroups.current" :key="s.convId" :value="s.convId">
+                  {{ formatSessionOptionLabel(s) }}
+                </option>
+              </optgroup>
+              <optgroup
+                v-for="grp in sessionGroups.others"
+                :key="grp.key"
+                :label="`다른 경로 · ${grp.label}`"
+              >
+                <option v-for="s in grp.items" :key="s.convId" :value="s.convId">
+                  {{ formatSessionOptionLabel(s) }}
+                </option>
+              </optgroup>
+              <optgroup v-if="sessionGroups.unknown.length > 0" label="경로 미상">
+                <option v-for="s in sessionGroups.unknown" :key="s.convId" :value="s.convId">
+                  {{ formatSessionOptionLabel(s) }}
+                </option>
+              </optgroup>
             </select>
             <button
               type="button"
@@ -252,6 +271,54 @@ const selectableSessions = computed(() =>
   (store.sessions || []).filter(s => !s.archived || s.convId === selectedMapConvId.value)
 );
 
+function normalizeWsPath(rawPath) {
+  return String(rawPath || '').trim().replace(/[\\/]+$/, '').toLowerCase();
+}
+
+function formatSessionOptionLabel(s) {
+  const working = s.isWorking ? '[작업중] ' : '';
+  const role = `[${s.role || '미할당'}] `;
+  const title = (s.alias || s.titlePreview || '').slice(0, 22);
+  return `${working}${role}${s.convId.slice(0, 8)} (${s.fileSizeMB}MB) - ${title}`;
+}
+
+const sessionGroups = computed(() => {
+  const activeWs = String(currentAgent.value.workspacePath || store.targetWorkspace || '').trim();
+  const activeKey = normalizeWsPath(activeWs);
+  const current = [];
+  const otherMap = new Map();
+  const unknown = [];
+
+  for (const s of selectableSessions.value) {
+    const wsRaw = String(s.workspacePath || '').trim();
+    const wsKey = normalizeWsPath(wsRaw);
+    if (!wsKey) {
+      unknown.push(s);
+      continue;
+    }
+    const isCurrent = Boolean(
+      activeKey && (wsKey === activeKey || wsKey.startsWith(`${activeKey}\\`) || wsKey.startsWith(`${activeKey}/`))
+    );
+    if (isCurrent) {
+      current.push(s);
+      continue;
+    }
+    let grp = otherMap.get(wsKey);
+    if (!grp) {
+      grp = { key: wsKey, label: wsRaw, items: [] };
+      otherMap.set(wsKey, grp);
+    }
+    grp.items.push(s);
+  }
+
+  return {
+    currentLabel: activeWs || '현재 워크스페이스',
+    current,
+    others: Array.from(otherMap.values()),
+    unknown
+  };
+});
+
 const hudInfo = computed(() => ({
   bridgeConnected: store.bridgeConnected,
   bridgeVersion: store.bridgeVersion,
@@ -276,6 +343,7 @@ const canvasState = computed(() => ({
 
 const chatPanelData = computed(() => ({
   agent: currentAgent.value,
+  agents: store.officeAgents.filter(a => !a.isDynamicWorker),
   messages: store.activeSessionMessages,
   sessionUsage: store.activeSessionUsage,
   messagesLoading: store.messagesLoading,
@@ -309,6 +377,8 @@ const handoverModalData = computed(() => ({
 
 const consoleData = computed(() => ({
   agent: currentAgent.value,
+  agents: store.officeAgents.filter(a => !a.isDynamicWorker),
+  pendingPromptDraft: store.pendingPromptDraft,
   models: store.models,
   capabilities: store.providerCapabilities,
   promptPrefs: store.promptPrefs,
@@ -326,6 +396,9 @@ const rosterData = computed(() => ({
   candidateProjects: store.candidateProjects,
   allAgents: store.allAgents,
   activeAgentIds: store.activeAgentIds,
+  presets: store.teamPresets,
+  currentTeamExport: store.currentTeamExport,
+  presetApplying: store.presetApplying,
   loading: store.rosterLoading,
   error: store.lastError
 }));
