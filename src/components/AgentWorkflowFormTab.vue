@@ -162,10 +162,37 @@ const props = defineProps({
 
 const emit = defineEmits(['action']);
 
-const selectedTemplate = ref(WORKFLOW_TEMPLATES[0].id);
-const selectedTone = ref(BLOG_TONE_OPTIONS[0].id);
-const guideline = ref('');
-const memo = ref('');
+const draft = computed(() => (props.formData && props.formData.draft) || {});
+
+const patchDraft = (patch) => {
+  const agentId = props.formData && props.formData.agentId;
+  if (!agentId) return;
+  emit('action', {
+    type: 'UPDATE_WORKFLOW_FORM',
+    payload: { agentId, patch }
+  });
+};
+
+const selectedTemplate = computed({
+  get: () => draft.value.templateId || WORKFLOW_TEMPLATES[0].id,
+  set: templateId => patchDraft({ templateId })
+});
+
+const selectedTone = computed({
+  get: () => draft.value.tone || BLOG_TONE_OPTIONS[0].id,
+  set: tone => patchDraft({ tone })
+});
+
+const guideline = computed({
+  get: () => (typeof draft.value.guideline === 'string' ? draft.value.guideline : ''),
+  set: value => patchDraft({ guideline: value })
+});
+
+const memo = computed({
+  get: () => (typeof draft.value.memo === 'string' ? draft.value.memo : ''),
+  set: value => patchDraft({ memo: value })
+});
+
 const isDragging = ref(false);
 const photoInputRef = ref(null);
 
@@ -236,7 +263,13 @@ function buildThumbUrl(absPath) {
 
 function onPreviewAction(action) {
   if (action && action.type) {
-    emit('action', action);
+    emit('action', {
+      type: action.type,
+      payload: {
+        ...(action.payload || {}),
+        agentId: (action.payload && action.payload.agentId) || (props.formData && props.formData.agentId)
+      }
+    });
   }
 }
 

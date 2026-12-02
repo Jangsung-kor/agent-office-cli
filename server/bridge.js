@@ -25,6 +25,8 @@ const {
 const { handleAgentRoutes } = require('./routes/agentRoutes');
 const { handleUtilityRoutes } = require('./routes/utilityRoutes');
 const { handleIntegrationRoutes } = require('./routes/integrationRoutes');
+const { getTasksFile, listActiveTaskDesks, bindTaskDeskConvId } = require('./taskDeskStore');
+const { handleTaskDeskRoutes } = require('./routes/taskDeskRoutes');
 
 // 기본 포트 3110 사용 (포트 충돌 방지)
 const PORT = Number(process.env.OFFICE_PORT || 3110);
@@ -359,10 +361,25 @@ function buildSnapshot(providerId = activeProviderId) {
   const sessionMetaMap = readJsonSafe(getSessionMetaFile(provider.id), {});
   const explicitStateFile = readJsonSafe(getStateFile(provider.id), {});
   const explicitAgents = explicitStateFile.agents || {};
-  const activeAgents = Array.isArray(workspaceRoster.activeAgents) && workspaceRoster.activeAgents.length > 0
+  const baseActiveAgents = Array.isArray(workspaceRoster.activeAgents) && workspaceRoster.activeAgents.length > 0
     ? workspaceRoster.activeAgents
     : [{ id: 'Master', name: 'Master', role: '팀 총괄 / PM', source: 'preset', isLead: true, domainPath: `${DEFAULT_RULES_DIR}/Master/RULE.md` }];
-  const rawDetectedSessions = provider.scanSessions(runtime.sessionCache, manualMapping, activeAgents);
+  const tasksFile = getTasksFile(PROJECT_ROOT, provider.id);
+  const taskDeskDefs = listActiveTaskDesks(tasksFile, getTargetWorkspace()).map(desk => ({
+    id: desk.id,
+    name: desk.name || desk.title,
+    role: desk.role || '업무 책상',
+    quickPrompts: [],
+    source: 'task-desk',
+    isLead: false,
+    isTaskDesk: true,
+    defaultTab: desk.defaultTab || 'workflow',
+    taskConvId: desk.convId || null,
+    domainPath: '',
+    workspacePath: desk.workspacePath || getTargetWorkspace()
+  }));
+  const activeAgents = baseActiveAgents.concat(taskDeskDefs);
+  const rawDetectedSessions = provider.scanSessions(runtime.sessionCache, manualMapping, baseActiveAgents);
 
   const runningByConvId = new Map();
   for (const rJob of runtime.runningJobs.values()) {
@@ -432,11 +449,11 @@ function buildSnapshot(providerId = activeProviderId) {
     const exp = explicitAgents[id];
     const expUpdatedMs = exp && exp.updatedAt ? new Date(exp.updatedAt).getTime() : 0;
     const expFresh = Boolean(expUpdatedMs && (nowMs - expUpdatedMs < 10 * 60 * 1000));
-    const manualConvId = manualConvByAgent.get(id) || null;
+    const manualConvId = manualConvByAgent.get(id) || (agentDef.isTaskDesk ? agentDef.taskConvId : null) || null;
     const isArchivedSession = convId => Boolean(convId && sessionMetaMap[convId] && sessionMetaMap[convId].archived);
     const matchedSession = manualConvId
       ? (detectedSessions.find(s => s.convId === manualConvId) || null)
-      : (detectedSessions.find(s => s.role === id && !isArchivedSession(s.convId)) || null);
+      : (agentDef.isTaskDesk ? null : (detectedSessions.find(s => s.role === id && !isArchivedSession(s.convId)) || null));
     const cliJob = runtime.runningJobs.get(id) || null;
     const targetConvId = (matchedSession && matchedSession.convId) || manualConvId || null;
 
@@ -484,9 +501,17 @@ function buildSnapshot(providerId = activeProviderId) {
       quickPrompts: Array.isArray(agentDef.quickPrompts) ? agentDef.quickPrompts : [],
       agentSource: agentDef.source || 'preset',
       isLead: Boolean(agentDef.isLead),
-      domainPath: agentDef.domainPath || `${workspaceRoster.rulesDir}/${id}/RULE.md`,
+      isTaskDesk: Boolean(agentDef.isTaskDesk),
+      defaultTab: agentDef.defaultTab || null,
+      domainPath: agentDef.isTaskDesk ? '' : (agentDef.domainPath || `${workspaceRoster.rulesDir}/${id}/RULE.md`),
       workspacePath: agentDef.workspacePath || getTargetWorkspace()
     };
+
+    if (agentDef.isTaskDesk && resolvedCliConvId && resolvedCliConvId !== agentDef.taskConvId) {
+      try {
+        bindTaskDeskConvId(tasksFile, id, resolvedCliConvId);
+      } catch (_) {}
+    }
 
     if (expFresh && !expOverriddenByAbort) {
       agentMap[id] = {
@@ -607,7 +632,7 @@ function buildSnapshot(providerId = activeProviderId) {
         convOrigin: null,
         cliConvId: resolvedCliConvId,
         state: 'IDLE',
-        bubbleText: `대기 중 (연결된 ${caps.name} 세션 없음)`,
+        bubbleText: agentDef.isTaskDesk ? '새 업무 대기 중' : `대기 중 (연결된 ${caps.name} 세션 없음)`,
         currentTask: '-',
         currentTaskSummary: '-',
         currentTaskRaw: '-',
@@ -1431,7 +1456,7 @@ const server = http.createServer(async (req, res) => {
       const displayPrompt = attachmentText ? `${cleanPrompt}\n${attachmentText}` : cleanPrompt;
       let execPrompt = displayPrompt;
       const agentCwd = resolveAgentWorkspace(agentId);
-      if (!targetConvId && agentSnap) {
+      if (!targetConvId && agentSnap && !agentSnap.isTaskDesk) {
         const ctxParts = [];
         const roleLabel = agentSnap.role ? ` (${agentSnap.role})` : '';
         ctxParts.push(`담당 역할: ${agentSnap.name || agentId}${roleLabel}`);
@@ -1482,6 +1507,11 @@ const server = http.createServer(async (req, res) => {
           }
         },
         onStreamEvent: (eventName, payload) => {
+          if (agentSnap && agentSnap.isTaskDesk && payload && payload.convId) {
+            try {
+              bindTaskDeskConvId(getTasksFile(PROJECT_ROOT, jobProviderId), agentId, payload.convId);
+            } catch (_) {}
+          }
           broadcastSseEvent(eventName, { ...payload, providerId: jobProviderId });
         }
       });
@@ -1541,7 +1571,23 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
-  // 10~11. 오류 해석·문서 미리보기·안전 종료·외부 연동 라우트 위임
+  // 10~11. 동적 업무 책상·오류 해석·문서 미리보기·안전 종료·외부 연동 라우트 위임
+  if (await handleTaskDeskRoutes(req, res, urlPath, {
+    PROJECT_ROOT,
+    getActiveProvider,
+    getRuntime,
+    getTargetWorkspace,
+    getMappingFile,
+    getSessionMetaFile,
+    syncAbortedExplicitState,
+    broadcastSseEvent,
+    broadcastSnapshot,
+    readRequestBody,
+    sendJson
+  })) {
+    return;
+  }
+
   if (await handleIntegrationRoutes(req, res, urlPath, {
     PROJECT_ROOT,
     getWorkspaceRoster: () => workspaceRoster,

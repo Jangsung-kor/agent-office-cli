@@ -1,6 +1,7 @@
 const os = require('os');
 const path = require('path');
 const { openNaverLoginWindow, saveNaverBlogDraft } = require('../integrations/naverBlogDraft');
+const { getNaverLockStatus, enqueueNaverChromeTask } = require('../integrations/naverDraftLock');
 
 /**
  * 외부 플랫폼 연동(네이버 블로그 임시저장 등) REST 라우트 처리
@@ -16,9 +17,14 @@ async function handleIntegrationRoutes(req, res, urlPath, ctx) {
 
   const profileDir = path.join(PROJECT_ROOT, '.agent-office-naver-profile');
 
+  if (req.method === 'GET' && urlPath === '/api/integrations/naver-blog/status') {
+    sendJson(res, 200, { ok: true, ...getNaverLockStatus() });
+    return true;
+  }
+
   if (req.method === 'POST' && urlPath === '/api/integrations/naver-blog/login') {
     try {
-      const result = await openNaverLoginWindow(profileDir);
+      const result = await enqueueNaverChromeTask('네이버 로그인 창', () => openNaverLoginWindow(profileDir));
       sendJson(res, 200, result);
     } catch (e) {
       sendJson(res, 400, { ok: false, error: e.message });
@@ -36,12 +42,13 @@ async function handleIntegrationRoutes(req, res, urlPath, ctx) {
         path.resolve(os.homedir(), '.gemini', 'antigravity-cli', 'brain'),
         path.resolve(os.homedir(), '.gemini', 'antigravity', 'brain')
       ];
-      const result = await saveNaverBlogDraft({
+      const titlePreview = String(body.title || '').trim().slice(0, 30) || '네이버 임시저장';
+      const result = await enqueueNaverChromeTask(titlePreview, () => saveNaverBlogDraft({
         title: body.title,
         blocks: body.blocks,
         profileDir,
         allowedRoots
-      });
+      }));
       sendJson(res, result.ok ? 200 : 400, result);
     } catch (e) {
       sendJson(res, 400, { ok: false, error: e.message });

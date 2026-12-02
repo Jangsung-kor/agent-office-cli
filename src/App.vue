@@ -87,7 +87,7 @@
               세션 종료
             </button>
             <button
-              v-if="currentAgent.convId"
+              v-if="currentAgent.convId && !currentAgent.isTaskDesk"
               type="button"
               :class="['header-handover-btn', { 'is-warn': healthMeta.level === 'warn' || healthMeta.level === 'danger' }]"
               :disabled="store.handoverLoading"
@@ -95,6 +95,15 @@
               @click="handleAction({ type: 'GENERATE_HANDOVER', payload: { agentId: currentAgent.id, convId: currentAgent.convId } })"
             >
               {{ store.handoverLoading ? '정리 중...' : '세션 정리' }}
+            </button>
+            <button
+              v-if="currentAgent.isTaskDesk"
+              type="button"
+              class="header-clear-desk-btn"
+              title="완료된 업무 책상을 오피스에서 치우기"
+              @click="clearSelectedTaskDesk"
+            >
+              치우기
             </button>
           </div>
         </header>
@@ -106,15 +115,39 @@
               v-for="agent in store.officeAgents"
               :key="agent.id"
               type="button"
-              :class="['agent-chip', { 'is-selected': agent.id === store.selectedAgentId }]"
+              :class="['agent-chip', { 'is-selected': agent.id === store.selectedAgentId, 'is-task-desk': agent.isTaskDesk }]"
               @click="handleAction({ type: 'SELECT_AGENT', payload: { agentId: agent.id } })"
             >
               <span :class="['chip-dot', `state-${(agent.state || 'IDLE').toLowerCase()}`]"></span>
               <span>{{ agent.name }}</span>
             </button>
+
+            <div v-if="showNewTaskInput" class="new-task-inline">
+              <input
+                ref="newTaskInputRef"
+                v-model="newTaskTitle"
+                type="text"
+                class="new-task-input"
+                maxlength="40"
+                placeholder="업무 이름"
+                @keydown.enter="submitNewTaskDesk"
+                @keydown.esc="cancelNewTaskInput"
+              />
+              <button type="button" class="new-task-confirm-btn" @click="submitNewTaskDesk">생성</button>
+              <button type="button" class="new-task-cancel-btn" @click="cancelNewTaskInput">취소</button>
+            </div>
+            <button
+              v-else
+              type="button"
+              class="agent-chip new-task-add-btn"
+              title="독립된 새 업무 책상 추가"
+              @click="openNewTaskInput"
+            >
+              + 새 업무
+            </button>
           </div>
 
-          <div v-if="!currentAgent.isDynamicWorker" class="session-mapper">
+          <div v-if="!currentAgent.isDynamicWorker && !currentAgent.isTaskDesk" class="session-mapper">
             <select v-model="selectedMapConvId" class="map-select">
               <option value="">세션 선택...</option>
               <optgroup
@@ -196,7 +229,7 @@
 </template>
 
 <script setup>
-import { ref, computed, watch, onMounted, onUnmounted } from 'vue';
+import { ref, computed, watch, nextTick, onMounted, onUnmounted } from 'vue';
 import { useOfficeStore } from '@/stores/officeStore';
 import { getHealthMeta, HEALTH_CRITERIA } from '@/constants/officeLayout';
 import { readNumberStorage, writeStorage } from '@/utils/storage';
@@ -226,6 +259,9 @@ const isDraggingH = ref(false);
 const leftWidthPct = ref(readNumberStorage(STORAGE_LEFT_W, 50, 28, 72));
 const topHeightPct = ref(readNumberStorage(STORAGE_TOP_H, 60, 35, 80));
 const selectedMapConvId = ref('');
+const showNewTaskInput = ref(false);
+const newTaskTitle = ref('');
+const newTaskInputRef = ref(null);
 
 const currentAgent = computed(() => store.selectedAgent || {
   id: 'Master',
@@ -345,10 +381,12 @@ const chatPanelData = computed(() => ({
   errorExplainMode: store.errorExplainMode,
   errorExplanations: store.errorExplanations,
   filePreview: store.filePreview,
+  activeTab: store.activeTabByAgent[currentAgent.value.id] || currentAgent.value.defaultTab || 'chat',
+  workflowForm: store.workflowFormByAgent[currentAgent.value.id] || {},
   workflowPhotos: store.workflowPhotosByAgent[currentAgent.value.id] || [],
   uploadingAttachments: Boolean(store.uploadingAttachmentsByAgent[currentAgent.value.id]),
   isBusy: Boolean(store.submittingByAgent[currentAgent.value.id] || currentAgent.value.state === 'WORKING'),
-  naverDraftState: store.naverDraftState
+  naverDraftState: store.naverDraftStateByAgent[currentAgent.value.id] || store.naverDraftState
 }));
 
 const providerScreenData = computed(() => ({
@@ -487,6 +525,42 @@ function onWindowMouseUp() {
 
 function toggleHealthGuide() {
   showHealthGuide.value = !showHealthGuide.value;
+}
+
+function openNewTaskInput() {
+  showNewTaskInput.value = true;
+  newTaskTitle.value = '';
+  nextTick(() => {
+    if (newTaskInputRef.value) newTaskInputRef.value.focus();
+  });
+}
+
+function cancelNewTaskInput() {
+  showNewTaskInput.value = false;
+  newTaskTitle.value = '';
+}
+
+async function submitNewTaskDesk() {
+  const title = newTaskTitle.value.trim();
+  if (!title) return;
+  showNewTaskInput.value = false;
+  newTaskTitle.value = '';
+  await store.dispatchAction({
+    type: 'CREATE_TASK_DESK',
+    payload: { title, defaultTab: 'workflow' }
+  });
+}
+
+async function clearSelectedTaskDesk() {
+  const ag = currentAgent.value;
+  if (!ag || !ag.isTaskDesk) return;
+  if (isCurrentAgentWorking.value && !window.confirm(`'${ag.name}' 작업이 실행 중입니다. 중단하고 책상을 치울까요?`)) {
+    return;
+  }
+  await store.dispatchAction({
+    type: 'CLEAR_TASK_DESK',
+    payload: { deskId: ag.id, archiveSession: true }
+  });
 }
 
 function onDocumentPointerDown(e) {
@@ -839,6 +913,24 @@ body,
   }
 }
 
+.header-clear-desk-btn {
+  padding: 2px 8px;
+  border-radius: 3px;
+  border: 1px solid $border-strong;
+  background-color: $bg-elevated;
+  color: $text-secondary;
+  font-family: $font-mono;
+  font-size: 10.5px;
+  font-weight: 600;
+  cursor: pointer;
+
+  &:hover {
+    border-color: $state-working;
+    background-color: $navy-accent;
+    color: $text-primary;
+  }
+}
+
 .state-badge {
   padding: 2px 7px;
   border-radius: 3px;
@@ -899,11 +991,63 @@ body,
     color: $text-primary;
   }
 
+  &.is-task-desk {
+    border-style: dashed;
+  }
+
   &.is-selected {
     background-color: $navy-accent;
     border-color: $navy-border;
+    border-style: solid;
     color: $text-primary;
   }
+}
+
+.new-task-add-btn {
+  border-style: dashed;
+  border-color: $navy-border;
+  color: $term-blue;
+}
+
+.new-task-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.new-task-input {
+  width: 120px;
+  height: 24px;
+  padding: 0 7px;
+  background-color: $bg-input;
+  border: 1px solid $navy-border;
+  border-radius: 4px;
+  color: $text-primary;
+  font-size: 11px;
+  outline: none;
+}
+
+.new-task-confirm-btn,
+.new-task-cancel-btn {
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 4px;
+  border: 1px solid $border-strong;
+  background-color: $bg-elevated;
+  color: $text-secondary;
+  font-size: 11px;
+  cursor: pointer;
+
+  &:hover {
+    color: $text-primary;
+    background-color: $bg-hover;
+  }
+}
+
+.new-task-confirm-btn {
+  background-color: $navy-accent;
+  border-color: $navy-border;
+  color: $text-primary;
 }
 
 .chip-dot {

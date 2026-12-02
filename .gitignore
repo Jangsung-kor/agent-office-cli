@@ -14,6 +14,8 @@ office_mapping.json
 office_mapping.*.json
 office_sessions_meta.json
 office_sessions_meta.*.json
+office_tasks.json
+office_tasks.*.json
 office_config.json
 HANDOVER.draft.md
 handovers/

@@ -421,7 +421,15 @@ const STORAGE_FONT_SIZE_KEY = 'agent_office_cli_chat_font_size';
 const MIN_FONT_SIZE = 11;
 const MAX_FONT_SIZE = 20;
 
-const activeTab = ref('chat');
+const activeTab = computed({
+  get: () => (props.panelData && props.panelData.activeTab)
+    || (props.panelData && props.panelData.agent && props.panelData.agent.defaultTab)
+    || 'chat',
+  set: tab => emitAction('SET_AGENT_TAB', {
+    agentId: props.panelData && props.panelData.agent && props.panelData.agent.id,
+    tab
+  })
+});
 const chatFontSize = ref(readNumberStorage(STORAGE_FONT_SIZE_KEY, 13, MIN_FONT_SIZE, MAX_FONT_SIZE));
 const chatScrollRef = ref(null);
 const rawTabRef = ref(null);
@@ -470,6 +478,7 @@ async function copyMessageResponse(msg) {
 
 function getDelegationCards(msg) {
   if (!msg || msg.isError || !msg.content) return [];
+  if (props.panelData && props.panelData.agent && props.panelData.agent.isTaskDesk) return [];
   const agents = (props.panelData && props.panelData.agents) || [];
   return parseDelegationBlocks(msg.content, agents);
 }
@@ -501,6 +510,7 @@ function dispatchDelegationTask(msgId, card) {
 
 function getHireCards(msg) {
   if (!msg || msg.isError || !msg.content) return [];
+  if (props.panelData && props.panelData.agent && props.panelData.agent.isTaskDesk) return [];
   const agents = (props.panelData && props.panelData.agents) || [];
   return parseAgentAdditionBlocks(msg.content, agents);
 }
@@ -654,6 +664,7 @@ const latestBlogDraft = computed(() => {
 
 const workflowFormData = computed(() => ({
   agentId: (props.panelData.agent && props.panelData.agent.id) || '',
+  draft: (props.panelData && props.panelData.workflowForm) || {},
   attachments: props.panelData.workflowPhotos || [],
   uploadingAttachments: Boolean(props.panelData.uploadingAttachments),
   isBusy: Boolean(props.panelData.isBusy),

@@ -18,6 +18,7 @@ import {
 } from '@/stores/officeStorePrefs';
 import { handleTeamAction } from '@/stores/actions/teamActions';
 import { handleMediaAndPreviewAction } from '@/stores/actions/mediaAndPreviewActions';
+import { handleTaskDeskAction } from '@/stores/actions/taskDeskActions';
 
 /**
  * 다중 AI CLI 가상 오피스 중앙 상태 및 단방향 액션 스토어
@@ -94,6 +95,9 @@ export const useOfficeStore = defineStore('office', () => {
   const errorExplanations = ref({});
   const filePreview = ref(createEmptyFilePreview());
   const naverDraftState = ref({ loading: false, message: '', error: '', needsLogin: false });
+  const naverDraftStateByAgent = ref({});
+  const activeTabByAgent = ref({});
+  const workflowFormByAgent = ref({});
 
   let eventSource = null;
   let userSelectedAgentExplicitly = false;
@@ -600,7 +604,26 @@ export const useOfficeStore = defineStore('office', () => {
         workflowPhotosByAgent,
         uploadingAttachmentsByAgent,
         naverDraftState,
+        naverDraftStateByAgent,
         lastError
+      })) {
+        return;
+      }
+
+      if (await handleTaskDeskAction(type, payload, {
+        agents,
+        selectedAgentId,
+        activeTabByAgent,
+        workflowFormByAgent,
+        workflowPhotosByAgent,
+        attachmentsByAgent,
+        streamingResponseByAgent,
+        rawStreamLogsByAgent,
+        submittingByAgent,
+        naverDraftStateByAgent,
+        officeAgents,
+        lastError,
+        dispatchAction
       })) {
         return;
       }
@@ -1114,6 +1137,9 @@ export const useOfficeStore = defineStore('office', () => {
     errorExplanations,
     filePreview,
     naverDraftState,
+    naverDraftStateByAgent,
+    activeTabByAgent,
+    workflowFormByAgent,
     fetchInitialData,
     connectStream,
     disconnectStream,

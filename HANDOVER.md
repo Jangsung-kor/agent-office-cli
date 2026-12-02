@@ -1,7 +1,7 @@
 # agent-office-cli 작업 인수인계서 (HANDOVER)
 
 - **최종 갱신일**: 2026-12-02
-- **기준 커밋**: `676cf56` (`origin/main`) + 2026-12-02 스킬 체계·리팩토링·체험단 작업 폼(1~3단계) 반영
+- **최신 반영**: 모델 C(고정 비서석 + 동적 병렬 업무 책상) · 네이버 Chrome 순차 Lock · HTML `no-cache` 정적 서빙 (`08df3f6` 이후 반영)
 - **프로젝트**: `agent-office-cli` (Vue 3 + Vite 4 + Node.js HTTP/SSE Bridge)
 - **관련 문서**: [AGENTS.md](./AGENTS.md) · [SPEC.md](./SPEC.md) · [GUIDE.md](./GUIDE.md) · [docs/roadmap/README.md](./docs/roadmap/README.md)
 
@@ -16,11 +16,21 @@
 3. **Codex 토큰 일자별(`byDate`) 증분 합산 원칙**
    - Codex `token_count` 이벤트의 `total_token_usage`는 세션 누적값이므로, 일자별 버킷(`byDate`) 집계 시 반드시 직전 이벤트 대비 증가분(delta)만 누적해 중복 합산을 방지합니다([server/providers/codexProvider.js](./server/providers/codexProvider.js)).
 4. **로컬 런타임 산출물 Git 제외**
-   - `office_config.json`, `office_state*.json`, `office_mapping*.json`, `office_sessions_meta*.json`, `HANDOVER.draft.md`, `handovers/`, `.agent-office-uploads/`, `.agent-office-naver-profile/`는 로컬 전용 산출물로 [.gitignore](./.gitignore)에서 제외합니다.
+   - `office_config.json`, `office_state*.json`, `office_mapping*.json`, `office_sessions_meta*.json`, `office_tasks*.json`, `HANDOVER.draft.md`, `handovers/`, `.agent-office-uploads/`, `.agent-office-naver-profile/`는 로컬 전용 산출물로 [.gitignore](./.gitignore)에서 제외합니다.
 
 ---
 
 ## 2. 최근 구현 및 해결 이력
+
+### 2026-12-02: 모델 C(고정 비서석 + 동적 병렬 업무 책상) · 네이버 Chrome Lock
+- **백엔드 동적 업무 책상 & 스냅샷 통합**:
+  - [server/taskDeskStore.js](./server/taskDeskStore.js), [server/routes/taskDeskRoutes.js](./server/routes/taskDeskRoutes.js) 신설 (`POST /api/tasks/create`, `POST /api/tasks/clear`). 작업 중인 책상을 치울 때도 `provider.stopJob` + `syncAbortedExplicitState` 최우선 중단 절차를 먼저 수행한 뒤 정리(`archived: true`)합니다.
+  - [server/bridge.js](./server/bridge.js) `buildSnapshot()`에 고정 로스터와 활성 `taskDesks`를 병합하고, 업무 책상에서 첫 CLI 실행 시 생성된 `convId`를 `office_tasks*.json`에 자동 바인딩합니다(`isTaskDesk: true` 책상은 지침/위임 프리픽스 미주입).
+- **네이버 Chrome 순차 Lock 큐**:
+  - [server/integrations/naverDraftLock.js](./server/integrations/naverDraftLock.js) 및 [server/routes/integrationRoutes.js](./server/routes/integrationRoutes.js)에 FIFO Promise 큐(`enqueueNaverChromeTask`)와 `GET /api/integrations/naver-blog/status`를 추가해 단일 Chrome 프로필 충돌을 방지합니다.
+- **프론트엔드 `[+ 새 업무]` · `작업 폼` 자동 오픈 · 책상별 상태 격리 · `[치우기]`**:
+  - [src/stores/actions/taskDeskActions.js](./src/stores/actions/taskDeskActions.js), [mediaAndPreviewActions.js](./src/stores/actions/mediaAndPreviewActions.js), [officeStore.js](./src/stores/officeStore.js), [src/App.vue](./src/App.vue), [AgentChatPanel.vue](./src/components/AgentChatPanel.vue), [AgentWorkflowFormTab.vue](./src/components/AgentWorkflowFormTab.vue) 반영.
+  - `.agent-tabs`의 `[+ 새 업무]`에서 이름만 입력하면 즉시 빈 책상이 추가·선택되고 `작업 폼` 탭이 열리며, 책상별 탭(`activeTabByAgent`)·입력값(`workflowFormByAgent`)·사진·임시저장 상태(`naverDraftStateByAgent`)가 독립 유지됩니다. 완료 후 상단 `[치우기]` 버튼으로 수동 정리합니다.
 
 ### 2026-12-02: 스킬 호출 체계 · UX Copy 정리 · 코어 리팩토링 · 체험단 작업 폼(1~3단계)
 - **명시적 스킬 호출 규칙 및 UI 선택기**:
@@ -72,7 +82,7 @@
 
 ---
 
-## 4. 다음 논의 예정 (제품 구조 방향)
+## 4. 결정 완료 사항 및 후속 과제
 
-- 현재 `고정 팀(Role)` 전제에서 벗어나 **모델 B(업무/세션 = 책상)** 또는 **모델 C(고정 비서석 + 동적 병렬 업무 책상)** 중 어느 방향으로 가상 오피스를 통합할지 결정 예정.
-- 다중 업무 동시 실행 시 CLI 초안 생성은 병렬 유지하되, `[네이버 임시저장]`(단일 Chrome 로그인 프로필)은 브리지 서버에서 순차 실행(Lock) 처리 예정.
+- **제품 구조 확정**: 고정 비서석 + 동적 병렬 업무 책상(**모델 C**) 및 `[네이버 임시저장]` 브리지 서버 FIFO 순차 Lock 적용 완료.
+- **참고 (기존 테스트 정합성)**: `08df3f6`의 모달 분리(`AgentFilePreviewModal.vue`) 이후 기존 [tests/verify.js](./tests/verify.js) 72행이 `AgentChatPanel.vue` 내 `<BaseModal>` 직접 포함 여부를 검사해 실패하므로, 필요 시 테스트 타깃을 분리된 모달 컴포넌트로 맞추는 정리가 필요합니다.
