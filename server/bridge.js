@@ -847,7 +847,11 @@ function tryServeDist(urlPath, res) {
   if (!fs.existsSync(targetFile)) return false;
 
   const ext = path.extname(targetFile).toLowerCase();
-  res.writeHead(200, { 'Content-Type': MIME_TYPES[ext] || 'application/octet-stream' });
+  const headers = { 'Content-Type': MIME_TYPES[ext] || 'application/octet-stream' };
+  if (ext === '.html') {
+    headers['Cache-Control'] = 'no-cache, no-store, must-revalidate';
+  }
+  res.writeHead(200, headers);
   fs.createReadStream(targetFile).pipe(res);
   return true;
 }
