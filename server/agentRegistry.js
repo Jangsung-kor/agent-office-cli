@@ -1345,6 +1345,66 @@ function exportTeamConfig(configFile, targetWorkspace, opts = {}) {
 }
 
 /**
+ * 대상 워크스페이스 및 추가 루트(.agents/skills, .gemini/skills)에서 사용 가능한 스킬 목록(SKILL.md) 스캔
+ * @author Jangsung
+ * @param {String} targetWorkspace
+ * @param {Array<String>} extraSkillDirs
+ * @return {Array<Object>}
+ */
+function scanWorkspaceSkills(targetWorkspace, extraSkillDirs = []) {
+  const candidateRoots = [];
+  if (targetWorkspace && typeof targetWorkspace === 'string') {
+    const resolvedWs = path.resolve(targetWorkspace);
+    candidateRoots.push(
+      path.join(resolvedWs, '.agents', 'skills'),
+      path.join(resolvedWs, '.gemini', 'skills')
+    );
+  }
+  if (Array.isArray(extraSkillDirs)) {
+    for (const dir of extraSkillDirs) {
+      if (typeof dir === 'string' && dir.trim()) {
+        candidateRoots.push(path.resolve(dir.trim()));
+      }
+    }
+  }
+  const result = [];
+  const seen = new Set();
+
+  for (const rootDir of candidateRoots) {
+    if (!fs.existsSync(rootDir)) continue;
+    let entries = [];
+    try {
+      entries = fs.readdirSync(rootDir, { withFileTypes: true });
+    } catch (_) {
+      continue;
+    }
+    for (const ent of entries) {
+      if (!ent.isDirectory()) continue;
+      const skillFile = path.join(rootDir, ent.name, 'SKILL.md');
+      if (!fs.existsSync(skillFile)) continue;
+      try {
+        const raw = fs.readFileSync(skillFile, 'utf8').slice(0, 2048);
+        const fmMatch = raw.match(/^---\r?\n([\s\S]*?)\r?\n---/);
+        if (!fmMatch) continue;
+        const fm = fmMatch[1];
+        const nameMatch = fm.match(/^name\s*:\s*(.+)$/m);
+        const descMatch = fm.match(/^description\s*:\s*(.+)$/m);
+        const name = (nameMatch ? nameMatch[1] : ent.name).replace(/^["']|["']$/g, '').trim();
+        const desc = (descMatch ? descMatch[1] : '').replace(/^["']|["']$/g, '').trim();
+        if (!name || seen.has(name)) continue;
+        seen.add(name);
+        result.push({
+          name,
+          trigger: `<${name}>`,
+          description: desc.slice(0, 140)
+        });
+      } catch (_) {}
+    }
+  }
+  return result.sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/**
  * 사용자가 추가한 CUSTOM 에이전트 등록 해제 (실제 디스크 파일/프로젝트 폴더는 삭제하지 않음)
  * @author Jangsung
  * @param {String} configFile
@@ -1395,5 +1455,6 @@ module.exports = {
   createWorkspaceAgent,
   applyTeamBatch,
   exportTeamConfig,
+  scanWorkspaceSkills,
   removeWorkspaceAgent
 };

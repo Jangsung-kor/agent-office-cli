@@ -15,6 +15,7 @@
     "dompurify": "~3.1.7",
     "marked": "~9.1.6",
     "pinia": "~2.1.7",
+    "playwright-core": "1.41.2",
     "vue": "~3.4.38"
   },
   "devDependencies": {

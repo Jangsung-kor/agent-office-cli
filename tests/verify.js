@@ -5,7 +5,7 @@ const path = require('path');
 const { execFileSync } = require('child_process');
 const { translateErrorByRules } = require('../server/errorTranslator');
 const { listTeamPresets } = require('../server/teamPresets');
-const { isValidAgentId, extractAgentMetaFromRuleFile, applyTeamBatch, createWorkspaceAgent } = require('../server/agentRegistry');
+const { isValidAgentId, extractAgentMetaFromRuleFile, applyTeamBatch, createWorkspaceAgent, scanWorkspaceSkills } = require('../server/agentRegistry');
 const { extractPromptSummaryAndRaw } = require('../server/transcript');
 
 const ROOT = path.resolve(__dirname, '..');
@@ -226,6 +226,10 @@ async function testCustomTeamBuilder() {
   assert.strictEqual(hires[0].alreadyExists, false);
   assert.strictEqual(hires[0].prompt, '첫 쇼츠 기획안 잡아줘');
   assert.strictEqual(hires[1].alreadyExists, true);
+
+  const skills = scanWorkspaceSkills(ROOT);
+  assert.ok(skills.some(s => s.name === 'ux-copy'), 'scanWorkspaceSkills should detect ux-copy');
+  assert.ok(skills.some(s => s.name === 'design-review'), 'scanWorkspaceSkills should detect design-review');
 }
 
 async function run() {

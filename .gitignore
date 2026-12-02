@@ -5,6 +5,7 @@ node_modules/
 # Build output
 dist/
 dist-ssr/
+release/
 
 # Local runtime & state files
 office_state.json
@@ -16,6 +17,8 @@ office_sessions_meta.*.json
 office_config.json
 HANDOVER.draft.md
 handovers/
+.agent-office-uploads/
+.agent-office-naver-profile/
 *.log
 
 # Environment files

@@ -93,8 +93,13 @@
       </div>
     </div>
 
-    <!-- 프롬프트 입력창 & 실행 버튼 -->
-    <div class="input-wrap">
+    <!-- 프롬프트 입력창 & 실행 버튼 (드래그앤드롭 / 이미지 붙여넣기 지원) -->
+    <div
+      :class="['input-wrap', { 'is-drag-over': isDragOver }]"
+      @dragover.prevent="isDragOver = true"
+      @dragleave.prevent="isDragOver = false"
+      @drop.prevent="onFileDrop"
+    >
       <textarea
         ref="promptTextareaRef"
         v-model="promptDraft"
@@ -102,7 +107,34 @@
         :disabled="isBusy"
         :placeholder="textareaPlaceholder"
         @keydown="onTextareaKeydown"
+        @paste="onTextareaPaste"
       ></textarea>
+
+      <!-- 첨부 파일 칩 목록 -->
+      <div v-if="attachments.length > 0 || consoleData.uploadingAttachments" class="attachment-chips">
+        <span v-for="att in attachments" :key="att.path" class="att-chip">
+          <span class="att-name">{{ att.name }}</span>
+          <span class="att-size mono">{{ formatFileSize(att.size) }}</span>
+          <button
+            type="button"
+            class="att-remove"
+            :disabled="isBusy"
+            aria-label="첨부 제거"
+            @click="removeAttachment(att.path)"
+          >
+            ×
+          </button>
+        </span>
+        <span v-if="consoleData.uploadingAttachments" class="att-uploading">업로드 중...</span>
+      </div>
+
+      <input
+        ref="fileInputRef"
+        type="file"
+        multiple
+        class="hidden-file-input"
+        @change="onFileSelect"
+      />
 
       <div class="action-bar">
         <div class="action-status">
@@ -120,17 +152,45 @@
               {{ lastErrorExplainLoading ? '해석 중...' : '원인 해석' }}
             </button>
           </div>
-          <span v-else class="hint-text">
-            대상: {{ consoleData.agent.name || consoleData.agent.id }}
-            <template v-if="consoleData.agent.convId && !consoleData.promptPrefs.createNewSession">
-              ({{ consoleData.agent.convId.slice(0, 8) }})
-            </template>
-            <template v-else> (새 CLI 세션)</template>
-            · Ctrl+Enter 전달
-          </span>
         </div>
 
         <div class="action-buttons">
+          <div ref="skillWrapRef" class="skill-picker-wrap">
+            <button
+              type="button"
+              :class="['btn', 'btn-attach', { 'is-active': showSkillMenu }]"
+              :disabled="isBusy"
+              title="사용 형식: <스킬명> 지시문"
+              @click="showSkillMenu = !showSkillMenu"
+            >
+              스킬
+            </button>
+            <div v-if="showSkillMenu" class="skill-popover">
+              <div class="skill-pop-head">호출 형식: &lt;스킬명&gt; 지시문</div>
+              <div v-if="availableSkills.length === 0" class="skill-pop-empty">
+                감지된 스킬이 없습니다. (서버 재시작 필요)
+              </div>
+              <button
+                v-for="sk in availableSkills"
+                :key="sk.name"
+                type="button"
+                class="skill-pop-item"
+                @click="applySkillPrefix(sk.name)"
+              >
+                <span class="skill-pop-tag mono">&lt;{{ sk.name }}&gt;</span>
+                <span class="skill-pop-desc">{{ sk.description }}</span>
+              </button>
+            </div>
+          </div>
+          <button
+            type="button"
+            class="btn btn-attach"
+            :disabled="isBusy || consoleData.uploadingAttachments"
+            title="파일 첨부 (드래그앤드롭 및 이미지 Ctrl+V 지원, 최대 100MB)"
+            @click="triggerFilePicker"
+          >
+            첨부
+          </button>
           <label v-if="consoleData.agent.convId" class="new-session-toggle">
             <input
               type="checkbox"
@@ -151,7 +211,7 @@
           <button
             type="button"
             class="btn btn-primary"
-            :disabled="isBusy || !promptDraft.trim()"
+            :disabled="isBusy || consoleData.uploadingAttachments || (!promptDraft.trim() && attachments.length === 0)"
             @click="submitPrompt"
           >
             <span v-if="isBusy" class="btn-spinner"></span>
@@ -164,7 +224,7 @@
 </template>
 
 <script setup>
-import { ref, computed, watch, nextTick } from 'vue';
+import { ref, computed, watch, nextTick, onMounted, onUnmounted } from 'vue';
 import { makeErrorKey, translateErrorByRules } from '@/utils/errorHints';
 import { recommendAgentForPrompt } from '../../shared/teamBuilder.mjs';
 
@@ -179,6 +239,22 @@ const emit = defineEmits(['action']);
 
 const promptDraft = ref('');
 const promptTextareaRef = ref(null);
+const fileInputRef = ref(null);
+const skillWrapRef = ref(null);
+const showSkillMenu = ref(false);
+const isDragOver = ref(false);
+
+const availableSkills = computed(() =>
+  Array.isArray(props.consoleData && props.consoleData.skills)
+    ? props.consoleData.skills
+    : []
+);
+
+const attachments = computed(() =>
+  Array.isArray(props.consoleData && props.consoleData.attachments)
+    ? props.consoleData.attachments
+    : []
+);
 
 const quickPrompts = computed(() => {
   const list = props.consoleData && props.consoleData.agent && props.consoleData.agent.quickPrompts;
@@ -377,9 +453,98 @@ function onPrefChange(key, value) {
   emitAction('SET_PROMPT_PREF', { [key]: value });
 }
 
+function applySkillPrefix(skillName) {
+  if (!skillName || isBusy.value) return;
+  const cleaned = String(promptDraft.value || '').replace(/^<[a-z0-9_-]+>\s*/i, '');
+  promptDraft.value = `<${skillName}> ${cleaned}`;
+  showSkillMenu.value = false;
+  nextTick(() => {
+    if (promptTextareaRef.value) promptTextareaRef.value.focus();
+  });
+}
+
+function onDocMouseDown(ev) {
+  if (!showSkillMenu.value || !skillWrapRef.value) return;
+  if (!skillWrapRef.value.contains(ev.target)) {
+    showSkillMenu.value = false;
+  }
+}
+
+onMounted(() => {
+  document.addEventListener('mousedown', onDocMouseDown);
+});
+
+onUnmounted(() => {
+  document.removeEventListener('mousedown', onDocMouseDown);
+});
+
+function formatFileSize(bytes) {
+  const b = Number(bytes) || 0;
+  if (b >= 1024 * 1024) return `${(b / (1024 * 1024)).toFixed(1)}MB`;
+  if (b >= 1024) return `${Math.round(b / 1024)}KB`;
+  return `${b}B`;
+}
+
+function triggerFilePicker() {
+  if (fileInputRef.value) fileInputRef.value.click();
+}
+
+function uploadFileList(fileList) {
+  const files = Array.from(fileList || []).filter(Boolean);
+  if (files.length === 0 || isBusy.value) return;
+  emitAction('UPLOAD_ATTACHMENTS', {
+    agentId: props.consoleData.agent && props.consoleData.agent.id,
+    files
+  });
+}
+
+function onFileSelect(ev) {
+  const files = ev && ev.target && ev.target.files;
+  uploadFileList(files);
+  if (ev && ev.target) ev.target.value = '';
+}
+
+function onFileDrop(ev) {
+  isDragOver.value = false;
+  const files = ev && ev.dataTransfer && ev.dataTransfer.files;
+  uploadFileList(files);
+}
+
+function onTextareaPaste(ev) {
+  const items = ev && ev.clipboardData && ev.clipboardData.items;
+  if (!items) return;
+  const pastedFiles = [];
+  for (let i = 0; i < items.length; i++) {
+    const item = items[i];
+    if (item && item.kind === 'file') {
+      const f = item.getAsFile();
+      if (f) {
+        const ext = (f.type && f.type.split('/')[1]) || 'png';
+        const named = f.name && f.name !== 'image.png'
+          ? f
+          : new File([f], `pasted-${Date.now()}.${ext}`, { type: f.type || 'image/png' });
+        pastedFiles.push(named);
+      }
+    }
+  }
+  if (pastedFiles.length > 0) {
+    ev.preventDefault();
+    uploadFileList(pastedFiles);
+  }
+}
+
+function removeAttachment(filePath) {
+  emitAction('REMOVE_ATTACHMENT', {
+    agentId: props.consoleData.agent && props.consoleData.agent.id,
+    path: filePath
+  });
+}
+
 function submitPrompt() {
   const clean = (promptDraft.value || '').trim();
-  if (!clean || isBusy.value) return;
+  const hasAtt = attachments.value.length > 0;
+  if ((!clean && !hasAtt) || isBusy.value) return;
+  const finalPrompt = clean || '첨부한 파일을 확인하고 핵심 내용을 정리해줘.';
   const prefs = props.consoleData.promptPrefs;
   emitAction('SEND_PROMPT', {
     agentId: props.consoleData.agent.id,
@@ -388,7 +553,8 @@ function submitPrompt() {
     effort: selectedModelHasBuiltInEffort.value ? 'auto' : selectedEffortId.value,
     mode: selectedModeId.value,
     skipPermissions: true,
-    prompt: clean,
+    prompt: finalPrompt,
+    attachments: [...attachments.value],
     createNew: Boolean(prefs.createNewSession)
   });
   promptDraft.value = '';
@@ -766,5 +932,141 @@ function onTextareaKeydown(ev) {
     background-color: $navy-accent;
     border-color: $navy-border;
   }
+}
+
+.input-wrap.is-drag-over .prompt-textarea {
+  border-color: $term-blue;
+  background-color: rgba(56, 189, 248, 0.08);
+}
+
+.hidden-file-input {
+  display: none;
+}
+
+.attachment-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  align-items: center;
+}
+
+.att-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 7px;
+  background-color: $bg-elevated;
+  border: 1px solid $border-strong;
+  border-radius: 3px;
+  font-size: 11px;
+  color: $text-primary;
+}
+
+.att-name {
+  max-width: 180px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.att-size {
+  font-size: 10px;
+  color: $text-muted;
+}
+
+.att-remove {
+  background: transparent;
+  border: none;
+  padding: 0 2px;
+  color: $text-muted;
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+
+  &:hover:not(:disabled) {
+    color: $term-danger;
+  }
+}
+
+.att-uploading {
+  font-size: 11px;
+  color: $term-blue;
+}
+
+.btn-attach {
+  padding: 5px 9px;
+  font-size: 11.5px;
+
+  &.is-active {
+    border-color: $state-working;
+    color: $term-blue;
+  }
+}
+
+.skill-picker-wrap {
+  position: relative;
+}
+
+.skill-popover {
+  position: absolute;
+  bottom: calc(100% + 6px);
+  right: 0;
+  width: 310px;
+  padding: 6px;
+  background-color: $bg-surface;
+  border: 1px solid $border-strong;
+  border-radius: 5px;
+  z-index: 400;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.skill-pop-head {
+  padding: 3px 6px 5px;
+  border-bottom: 1px solid $border-subtle;
+  font-family: $font-mono;
+  font-size: 10.5px;
+  font-weight: 700;
+  color: $term-blue;
+}
+
+.skill-pop-empty {
+  padding: 8px 6px;
+  font-size: 11px;
+  color: $text-muted;
+}
+
+.skill-pop-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 5px 7px;
+  background-color: $bg-input;
+  border: 1px solid $border-subtle;
+  border-radius: 4px;
+  text-align: left;
+  cursor: pointer;
+
+  &:hover {
+    border-color: $state-working;
+    background-color: $bg-hover;
+  }
+}
+
+.skill-pop-tag {
+  font-size: 11px;
+  font-weight: 700;
+  color: $term-green;
+}
+
+.skill-pop-desc {
+  font-size: 10.5px;
+  color: $text-secondary;
+  line-height: 1.35;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
 }
 </style>

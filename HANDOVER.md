@@ -1,7 +1,7 @@
 # agent-office-cli 작업 인수인계서 (HANDOVER)
 
-- **최종 갱신일**: 2026-12-01
-- **기준 커밋**: `676cf56` (`origin/main`) + 2026-12-01 팀 오케스트레이션 1~3단계 구현 반영
+- **최종 갱신일**: 2026-12-02
+- **기준 커밋**: `676cf56` (`origin/main`) + 2026-12-02 스킬 체계·리팩토링·체험단 작업 폼(1~3단계) 반영
 - **프로젝트**: `agent-office-cli` (Vue 3 + Vite 4 + Node.js HTTP/SSE Bridge)
 - **관련 문서**: [AGENTS.md](./AGENTS.md) · [SPEC.md](./SPEC.md) · [GUIDE.md](./GUIDE.md) · [docs/roadmap/README.md](./docs/roadmap/README.md)
 
@@ -16,11 +16,24 @@
 3. **Codex 토큰 일자별(`byDate`) 증분 합산 원칙**
    - Codex `token_count` 이벤트의 `total_token_usage`는 세션 누적값이므로, 일자별 버킷(`byDate`) 집계 시 반드시 직전 이벤트 대비 증가분(delta)만 누적해 중복 합산을 방지합니다([server/providers/codexProvider.js](./server/providers/codexProvider.js)).
 4. **로컬 런타임 산출물 Git 제외**
-   - `office_config.json`, `office_state*.json`, `office_mapping*.json`, `office_sessions_meta*.json`, `HANDOVER.draft.md`, `handovers/`는 로컬 전용 산출물로 [.gitignore](./.gitignore)에서 제외합니다.
+   - `office_config.json`, `office_state*.json`, `office_mapping*.json`, `office_sessions_meta*.json`, `HANDOVER.draft.md`, `handovers/`, `.agent-office-uploads/`, `.agent-office-naver-profile/`는 로컬 전용 산출물로 [.gitignore](./.gitignore)에서 제외합니다.
 
 ---
 
 ## 2. 최근 구현 및 해결 이력
+
+### 2026-12-02: 스킬 호출 체계 · UX Copy 정리 · 코어 리팩토링 · 체험단 작업 폼(1~3단계)
+- **명시적 스킬 호출 규칙 및 UI 선택기**:
+  - [AGENTS.md](./AGENTS.md) 4절에 `<스킬명> {프롬프트}` 명시 호출 원칙 추가, [.agents/skills/ux-copy/SKILL.md](./.agents/skills/ux-copy/SKILL.md) 및 [.agents/skills/naver-experience-blog/SKILL.md](./.agents/skills/naver-experience-blog/SKILL.md) 생성, [design-review/SKILL.md](./.agents/skills/design-review/SKILL.md) 규칙 통일.
+  - [server/agentRegistry.js](./server/agentRegistry.js) `scanWorkspaceSkills()`와 [src/components/PromptConsole.vue](./src/components/PromptConsole.vue) `스킬` 팝오버 선택기 연동.
+- **UX Copy 10건 정리 및 코어 리팩토링 (핵심 3파일 합계 -907줄)**:
+  - [AgentChatPanel.vue](./src/components/AgentChatPanel.vue)에서 [AgentSessionTokenBar.vue](./src/components/AgentSessionTokenBar.vue), [AgentRawLogTab.vue](./src/components/AgentRawLogTab.vue), [AgentFilePreviewModal.vue](./src/components/AgentFilePreviewModal.vue) 분리 및 하드코딩 hex 색상 8건 -> 0건([tokens.scss](./src/styles/tokens.scss) 토큰화).
+  - [server/bridge.js](./server/bridge.js) 외곽 REST 라우트 12개를 [server/routes/agentRoutes.js](./server/routes/agentRoutes.js), [server/routes/utilityRoutes.js](./server/routes/utilityRoutes.js)로 분리(`STOP_PROMPT`·스냅샷 코어 미변경).
+  - [src/stores/officeStore.js](./src/stores/officeStore.js)에서 [officeStorePrefs.js](./src/stores/officeStorePrefs.js), [src/stores/actions/teamActions.js](./src/stores/actions/teamActions.js), [src/stores/actions/mediaAndPreviewActions.js](./src/stores/actions/mediaAndPreviewActions.js) 분리.
+- **체험단 블로그 `작업 폼` 1~3단계 구현 및 실사용 검증**:
+  - **1단계**: [AgentWorkflowFormTab.vue](./src/components/AgentWorkflowFormTab.vue) 및 [workflowPromptBuilder.js](./src/utils/workflowPromptBuilder.js) 추가 (가이드라인·사진 최대 30장·메모·말투 입력 -> `<naver-experience-blog>` 자동 조립). 일반 채팅 첨부(`attachmentsByAgent`)와 작업 폼 사진(`workflowPhotosByAgent`) 상태 분리.
+  - **2단계**: `GET /api/file/raw` 허용 경로 이미지 안전 서빙 추가, [blogDraftParser.js](./src/utils/blogDraftParser.js) 및 [AgentBlogPreviewCard.vue](./src/components/AgentBlogPreviewCard.vue) 구현 (제목 선택·복사·가이드 체크·사진 썸네일 미리보기·한 줄 수정 루프).
+  - **3단계**: Node `v16.20.2` 호환 `playwright-core@1.41.2` 기반 로컬 Chrome 임시저장 연동([server/integrations/naverBlogDraft.js](./server/integrations/naverBlogDraft.js), [server/routes/integrationRoutes.js](./server/routes/integrationRoutes.js)). 계정 정보 미저장, 최초 1회 사용자 직접 로그인, 자동 발행 없이 임시저장 후 브라우저 유지.
 
 ### 2026-12-01: 범용 팀 구성 · 중앙 `Master` 오케스트레이션(1~3단계) · UX 개선
 - **1단계 (팀 프리셋 · 한글 표시명 · 예시 칩 · 빈 폴더 `AGENTS.md` 초기화)**:
@@ -48,7 +61,18 @@
 
 ---
 
-## 3. 다음 할 일 / 운영 유의사항
+## 3. 배포 · 업데이트 스크립트 및 운영 유의사항
 
+- **원클릭 실행/설치/배포 스크립트**:
+  - [scripts/launch-office.cmd](./scripts/launch-office.cmd): `3110` 포트 브리지 서버(`node server/bridge.js`) 실행 및 `http://127.0.0.1:3110` 브라우저 오픈.
+  - [scripts/install-and-update.cmd](./scripts/install-and-update.cmd): 최초 설치·업데이트·바탕화면 바로가기(`Agent Office CLI`, `Agent Office 업데이트`) 생성. `.git`이 없는 `.zip` 배포본에서도 Git 설치 시 `origin/main` 자동 연결 후 `git pull`, Git 미설치 시 공개 저장소 `main.zip`을 내려받아 `office_*.json` 로컬 설정을 보존한 채 패치합니다.
+  - [scripts/pack-release.ps1](./scripts/pack-release.ps1): 프로덕션 빌드(`dist/`) 포함 배포용 `release/agent-office-cli-bundle.zip` 생성(`.gitignore` 제외).
 - 백엔드(`server/`) 변경 사항을 실제 서비스 포트(`3110`)에 반영하려면 기존 `yarn.cmd dev` 또는 `yarn.cmd bridge` 프로세스를 재시작해야 합니다.
 - 정적 서빙 모드(`yarn.cmd bridge`) 사용 시 최신 프론트엔드 번들(`dist/`) 생성을 위해 `npm.cmd run build` 또는 `yarn.cmd build`를 실행하세요.
+
+---
+
+## 4. 다음 논의 예정 (제품 구조 방향)
+
+- 현재 `고정 팀(Role)` 전제에서 벗어나 **모델 B(업무/세션 = 책상)** 또는 **모델 C(고정 비서석 + 동적 병렬 업무 책상)** 중 어느 방향으로 가상 오피스를 통합할지 결정 예정.
+- 다중 업무 동시 실행 시 CLI 초안 생성은 병렬 유지하되, `[네이버 임시저장]`(단일 Chrome 로그인 프로필)은 브리지 서버에서 순차 실행(Lock) 처리 예정.

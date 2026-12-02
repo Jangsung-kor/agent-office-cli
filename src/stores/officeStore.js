@@ -4,145 +4,20 @@ import { assignAgentSeats, resolveDynamicWorkers, isLoungeState } from '@/consta
 import { makeErrorKey, translateErrorByRules } from '@/utils/errorHints';
 import { readJsonResponse } from '@/utils/http';
 import { readStorage, writeStorage } from '@/utils/storage';
-
-const EXPECTED_BRIDGE_VERSION = '2026-11-25-cli-v4';
-const STORAGE_PROVIDER_SESSION_KEY = 'agent_office_selected_provider';
-const STORAGE_ERROR_MODE_KEY = 'agent_office_cli_error_explain_mode';
-
-const DEFAULT_CAPABILITIES_MAP = {
-  antigravity: {
-    providerId: 'antigravity',
-    name: 'ANTIGRAVITY',
-    label: 'Antigravity CLI',
-    cliCommand: 'agy',
-    cliLabel: 'agy-cli',
-    supportsCliAgents: true,
-    supportsHandover: true,
-    defaultModelId: 'gemini-4-hydrogen-high',
-    defaultEffort: 'auto',
-    defaultMode: 'plan',
-    builtInEffortRegex: '-(low|medium|high|xhigh|max)$',
-    healthBasis: 'transcript.jsonl 파일 크기',
-    modes: [
-      { id: 'plan', label: '읽기' },
-      { id: 'accept-edits', label: '편집' }
-    ],
-    efforts: [
-      { id: 'auto', label: 'auto (기본)' },
-      { id: 'low', label: 'low (최소)' },
-      { id: 'medium', label: 'medium (보통)' },
-      { id: 'high', label: 'high (권장)' },
-      { id: 'xhigh', label: 'xhigh (최대)' },
-      { id: 'max', label: 'max (최상한)' }
-    ]
-  },
-  codex: {
-    providerId: 'codex',
-    name: 'CODEX',
-    label: 'Codex CLI',
-    cliCommand: 'codex exec',
-    cliLabel: 'codex-cli',
-    supportsCliAgents: false,
-    supportsHandover: true,
-    defaultModelId: 'gpt-6-luna',
-    defaultEffort: 'medium',
-    defaultMode: 'read-only',
-    builtInEffortRegex: null,
-    healthBasis: 'Codex 세션 JSONL 파일 크기',
-    modes: [
-      { id: 'read-only', label: 'read-only (읽기/계획)' },
-      { id: 'workspace-write', label: 'workspace-write (편집 허용)' },
-      { id: 'full-auto', label: 'full-auto (전체 허용)' }
-    ],
-    efforts: [
-      { id: 'auto', label: 'auto (기본)' },
-      { id: 'low', label: 'low (최소)' },
-      { id: 'medium', label: 'medium (보통)' },
-      { id: 'high', label: 'high (권장)' },
-      { id: 'xhigh', label: 'xhigh (최대)' },
-      { id: 'max', label: 'max (최상한)' },
-      { id: 'ultra', label: 'ultra (초고성능)' }
-    ]
-  }
-};
-
-function readSessionSelectedProvider() {
-  try {
-    const val = sessionStorage.getItem(STORAGE_PROVIDER_SESSION_KEY);
-    return val === 'antigravity' || val === 'codex' ? val : '';
-  } catch (_) {
-    return '';
-  }
-}
-
-function writeSessionSelectedProvider(providerId) {
-  try {
-    if (providerId) {
-      sessionStorage.setItem(STORAGE_PROVIDER_SESSION_KEY, providerId);
-    } else {
-      sessionStorage.removeItem(STORAGE_PROVIDER_SESSION_KEY);
-    }
-  } catch (_) {}
-}
-
-function readProviderPref(providerId, key, fallback) {
-  const scopedKey = `agent_office_${providerId}_${key}`;
-  const legacyKey = `agent_office_cli_${key}`;
-  try {
-    const scoped = localStorage.getItem(scopedKey);
-    if (scoped) return scoped;
-    if (providerId === 'antigravity') {
-      return localStorage.getItem(legacyKey) || fallback;
-    }
-    return fallback;
-  } catch (_) {
-    return fallback;
-  }
-}
-
-function saveProviderPref(providerId, key, value) {
-  writeStorage(`agent_office_${providerId}_${key}`, value);
-}
-
-function makeSelectedAgentStorageKey(wsPath) {
-  const clean = String(wsPath || '').trim().replace(/[\\/]+$/, '').toLowerCase();
-  return clean ? `agent_office_selected_agent_${clean}` : '';
-}
-
-function readSavedSelectedAgent(wsPath) {
-  const key = makeSelectedAgentStorageKey(wsPath);
-  return key ? readStorage(key, '') : '';
-}
-
-function saveSelectedAgent(wsPath, agentId) {
-  const key = makeSelectedAgentStorageKey(wsPath);
-  if (key && agentId) {
-    writeStorage(key, agentId);
-  }
-}
-
-function createEmptyFilePreview() {
-  return {
-    open: false,
-    loading: false,
-    name: '',
-    path: '',
-    content: '',
-    isMarkdown: false,
-    error: ''
-  };
-}
-
-function buildPrefsForProvider(providerId, capabilities) {
-  const caps = capabilities || DEFAULT_CAPABILITIES_MAP[providerId] || DEFAULT_CAPABILITIES_MAP.antigravity;
-  return {
-    modelId: readProviderPref(providerId, 'model', caps.defaultModelId),
-    effort: readProviderPref(providerId, 'effort', caps.defaultEffort),
-    mode: readProviderPref(providerId, 'mode', caps.defaultMode),
-    skipPermissions: true,
-    createNewSession: false
-  };
-}
+import {
+  EXPECTED_BRIDGE_VERSION,
+  STORAGE_ERROR_MODE_KEY,
+  DEFAULT_CAPABILITIES_MAP,
+  readSessionSelectedProvider,
+  writeSessionSelectedProvider,
+  saveProviderPref,
+  readSavedSelectedAgent,
+  saveSelectedAgent,
+  createEmptyFilePreview,
+  buildPrefsForProvider
+} from '@/stores/officeStorePrefs';
+import { handleTeamAction } from '@/stores/actions/teamActions';
+import { handleMediaAndPreviewAction } from '@/stores/actions/mediaAndPreviewActions';
 
 /**
  * 다중 AI CLI 가상 오피스 중앙 상태 및 단방향 액션 스토어
@@ -177,6 +52,7 @@ export const useOfficeStore = defineStore('office', () => {
   const activeAgentIds = ref(['Master']);
   const sessions = ref([]);
   const manualMapping = ref({});
+  const skills = ref([]);
   const tokenSummary = ref({
     inputTokens: 0,
     cacheReadTokens: 0,
@@ -204,7 +80,11 @@ export const useOfficeStore = defineStore('office', () => {
   const streamingResponseByAgent = ref({});
   const rawStreamLogsByAgent = ref({});
   const submittingByAgent = ref({});
+  const attachmentsByAgent = ref({});
+  const workflowPhotosByAgent = ref({});
+  const uploadingAttachmentsByAgent = ref({});
   const pendingPromptDraft = ref({ agentId: '', text: '', nonce: 0 });
+  const sessionPreview = ref({ convId: '', title: '', loading: false, messages: [], error: '' });
   const promptPrefs = ref(buildPrefsForProvider(activeProvider.value, providerCapabilities.value));
   const activeModal = ref(null);
   const handoverResult = ref(null);
@@ -213,6 +93,7 @@ export const useOfficeStore = defineStore('office', () => {
   const errorExplainMode = ref(readStorage(STORAGE_ERROR_MODE_KEY, 'raw') === 'friendly' ? 'friendly' : 'raw');
   const errorExplanations = ref({});
   const filePreview = ref(createEmptyFilePreview());
+  const naverDraftState = ref({ loading: false, message: '', error: '', needsLogin: false });
 
   let eventSource = null;
   let userSelectedAgentExplicitly = false;
@@ -525,6 +406,9 @@ export const useOfficeStore = defineStore('office', () => {
     agents.value = nextAgents;
     sessions.value = Array.isArray(snap.sessions) ? snap.sessions : [];
     manualMapping.value = snap.manualMapping || {};
+    if (Array.isArray(snap.skills)) {
+      skills.value = snap.skills;
+    }
     if (snap.tokenSummary) {
       tokenSummary.value = snap.tokenSummary;
     }
@@ -694,6 +578,33 @@ export const useOfficeStore = defineStore('office', () => {
     lastError.value = '';
 
     try {
+      if (await handleTeamAction(type, payload, {
+        activeModal,
+        teamPresets,
+        currentTeamExport,
+        presetApplying,
+        rosterLoading,
+        lastError,
+        applyRosterPayload,
+        dispatchAction
+      })) {
+        return;
+      }
+
+      if (await handleMediaAndPreviewAction(type, payload, {
+        selectedAgentId,
+        selectedAgent,
+        filePreview,
+        sessionPreview,
+        attachmentsByAgent,
+        workflowPhotosByAgent,
+        uploadingAttachmentsByAgent,
+        naverDraftState,
+        lastError
+      })) {
+        return;
+      }
+
       switch (type) {
       case 'FETCH_PROVIDERS': {
         await fetchProviders();
@@ -959,146 +870,6 @@ export const useOfficeStore = defineStore('office', () => {
         }
         break;
       }
-      case 'OPEN_TEAM_MODAL': {
-        activeModal.value = 'teamRoster';
-        await Promise.all([
-          dispatchAction({ type: 'FETCH_AGENTS', payload: { refresh: false } }),
-          dispatchAction({ type: 'FETCH_TEAM_PRESETS' })
-        ]);
-        break;
-      }
-      case 'FETCH_TEAM_PRESETS': {
-        try {
-          const res = await fetch('/api/agents/presets');
-          const data = await readJsonResponse(res, '팀 프리셋 조회');
-          if (res.ok && data.ok) {
-            teamPresets.value = Array.isArray(data.presets) ? data.presets : [];
-            currentTeamExport.value = data.currentTeam || null;
-          }
-        } catch (_) {}
-        break;
-      }
-      case 'APPLY_TEAM_BATCH': {
-        presetApplying.value = true;
-        try {
-          const res = await fetch('/api/agents/apply-batch', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(payload || {})
-          });
-          const data = await readJsonResponse(res, '팀 일괄 생성');
-          if (!res.ok || !data.ok) {
-            lastError.value = data.error || '팀 일괄 생성 실패';
-          } else {
-            lastError.value = '';
-            applyRosterPayload(data);
-            await dispatchAction({ type: 'FETCH_TEAM_PRESETS' });
-          }
-        } finally {
-          presetApplying.value = false;
-        }
-        break;
-      }
-      case 'FETCH_AGENTS': {
-        rosterLoading.value = true;
-        try {
-          const refreshFlag = payload && payload.refresh ? '?refresh=1' : '';
-          const res = await fetch(`/api/agents${refreshFlag}`);
-          const data = await readJsonResponse(res, '에이전트 목록 조회');
-          if (res.ok && data.ok) {
-            applyRosterPayload(data);
-          } else {
-            lastError.value = data.error || '에이전트 목록 조회 실패';
-          }
-        } finally {
-          rosterLoading.value = false;
-        }
-        break;
-      }
-      case 'SCAN_RULES_DIR': {
-        rosterLoading.value = true;
-        try {
-          const res = await fetch('/api/agents/scan', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              rulesDir: payload && payload.rulesDir !== undefined ? payload.rulesDir : ''
-            })
-          });
-          const data = await readJsonResponse(res, '규칙 경로 재스캔');
-          if (!res.ok || !data.ok) {
-            lastError.value = data.error || '규칙 경로 재스캔 실패';
-          } else {
-            applyRosterPayload(data);
-          }
-        } finally {
-          rosterLoading.value = false;
-        }
-        break;
-      }
-      case 'SAVE_ROSTER': {
-        rosterLoading.value = true;
-        try {
-          const res = await fetch('/api/agents/roster', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              activeAgentIds: payload && payload.activeAgentIds,
-              rulesDir: payload && payload.rulesDir
-            })
-          });
-          const data = await readJsonResponse(res, '팀원 저장');
-          if (!res.ok || !data.ok) {
-            lastError.value = data.error || '팀원 저장 실패';
-          } else {
-            applyRosterPayload(data);
-            activeModal.value = null;
-          }
-        } finally {
-          rosterLoading.value = false;
-        }
-        break;
-      }
-      case 'CREATE_AGENT': {
-        rosterLoading.value = true;
-        try {
-          const res = await fetch('/api/agents/create', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(payload || {})
-          });
-          const data = await readJsonResponse(res, '에이전트 생성');
-          if (!res.ok || !data.ok) {
-            lastError.value = data.error || '에이전트 생성 실패';
-          } else {
-            lastError.value = '';
-            applyRosterPayload(data);
-          }
-        } finally {
-          rosterLoading.value = false;
-        }
-        break;
-      }
-      case 'REMOVE_AGENT': {
-        rosterLoading.value = true;
-        try {
-          const res = await fetch('/api/agents/remove', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ agentId: payload && payload.agentId })
-          });
-          const data = await readJsonResponse(res, '에이전트 제거');
-          if (!res.ok || !data.ok) {
-            lastError.value = data.error || '에이전트 제거 실패';
-          } else {
-            lastError.value = '';
-            applyRosterPayload(data);
-          }
-        } finally {
-          rosterLoading.value = false;
-        }
-        break;
-      }
       case 'CLOSE_MODAL': {
         activeModal.value = null;
         break;
@@ -1248,6 +1019,8 @@ export const useOfficeStore = defineStore('office', () => {
             const next = { ...streamingResponseByAgent.value };
             delete next[targetAgentId];
             streamingResponseByAgent.value = next;
+          } else if (Array.isArray(reqBody.attachments) && reqBody.attachments.length > 0) {
+            attachmentsByAgent.value = { ...attachmentsByAgent.value, [targetAgentId]: [] };
           }
         } catch (e) {
           lastError.value = e.message || '프롬프트 실행 중 오류 발생';
@@ -1277,56 +1050,6 @@ export const useOfficeStore = defineStore('office', () => {
           streamingResponseByAgent.value = next;
           submittingByAgent.value = { ...submittingByAgent.value, [targetAgentId]: false };
         }
-        break;
-      }
-      case 'OPEN_FILE_PREVIEW': {
-        const cleanHref = String((payload && payload.path) || '').trim();
-        if (!cleanHref) break;
-        const convId = String((payload && payload.convId) || (selectedAgent.value && selectedAgent.value.convId) || '').trim();
-        const fallbackName = cleanHref.split(/[\\/]/).pop().split('#')[0] || '문서 미리보기';
-        filePreview.value = {
-          open: true,
-          loading: true,
-          name: fallbackName,
-          path: '',
-          content: '',
-          isMarkdown: /\.(md|markdown)(#.*)?$/i.test(cleanHref),
-          error: ''
-        };
-        try {
-          const res = await fetch(
-            `/api/file?path=${encodeURIComponent(cleanHref)}&convId=${encodeURIComponent(convId)}`
-          );
-          const data = await readJsonResponse(res, '문서 미리보기');
-          if (!res.ok || !data.ok) {
-            filePreview.value = {
-              ...filePreview.value,
-              loading: false,
-              error: (data && data.error) || `문서를 불러오지 못했습니다 (HTTP ${res.status}).`
-            };
-          } else {
-            const resolvedName = data.name || fallbackName;
-            filePreview.value = {
-              open: true,
-              loading: false,
-              name: resolvedName,
-              path: data.path || cleanHref,
-              content: data.content || '',
-              isMarkdown: /\.(md|markdown)$/i.test(resolvedName),
-              error: ''
-            };
-          }
-        } catch (err) {
-          filePreview.value = {
-            ...filePreview.value,
-            loading: false,
-            error: (err && err.message) || '문서 조회 중 네트워크 오류가 발생했습니다.'
-          };
-        }
-        break;
-      }
-      case 'CLOSE_FILE_PREVIEW': {
-        filePreview.value = createEmptyFilePreview();
         break;
       }
       default:
@@ -1363,6 +1086,7 @@ export const useOfficeStore = defineStore('office', () => {
     officeAgents,
     sessions,
     manualMapping,
+    skills,
     tokenSummary,
     models,
     selectedAgentId,
@@ -1376,7 +1100,11 @@ export const useOfficeStore = defineStore('office', () => {
     activeStream,
     activeRawStreamLogs,
     submittingByAgent,
+    attachmentsByAgent,
+    workflowPhotosByAgent,
+    uploadingAttachmentsByAgent,
     pendingPromptDraft,
+    sessionPreview,
     promptPrefs,
     activeModal,
     handoverResult,
@@ -1385,6 +1113,7 @@ export const useOfficeStore = defineStore('office', () => {
     errorExplainMode,
     errorExplanations,
     filePreview,
+    naverDraftState,
     fetchInitialData,
     connectStream,
     disconnectStream,

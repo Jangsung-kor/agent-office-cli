@@ -1,7 +1,7 @@
 <template>
   <BaseModal
     :visible="visible"
-    max-width="1040px"
+    max-width="1180px"
     max-height="90vh"
     body-gap="10px"
     @close="closeModal"
@@ -25,6 +25,14 @@
               {{ tab.label }} ({{ tab.count }})
             </button>
           </div>
+
+          <select v-model="selectedWsFilter" class="ws-filter-select">
+            <option value="__all__">전체 경로</option>
+            <option v-if="sessionData.targetWorkspace" value="__current__">현재 경로</option>
+            <option v-for="ws in workspaceOptions" :key="ws" :value="ws">
+              {{ ws }}
+            </option>
+          </select>
 
           <input
             v-model="searchQuery"
@@ -166,13 +174,21 @@
           </div>
         </div>
 
-        <!-- 세션 목록 -->
-        <div class="session-list">
-          <div
-            v-for="s in filteredSessions"
-            :key="s.convId"
-            :class="['session-row', { 'is-working': s.isWorking, 'is-archived': s.archived }]"
-          >
+        <!-- 좌/우 분할 패널: 좌측 세션 목록 + 우측 매핑 없는 대화 미리보기 -->
+        <div class="session-split">
+          <div class="session-list">
+            <div
+              v-for="s in filteredSessions"
+              :key="s.convId"
+              :class="[
+                'session-row',
+                {
+                  'is-working': s.isWorking,
+                  'is-archived': s.archived,
+                  'is-previewing': previewData.convId === s.convId
+                }
+              ]"
+            >
             <div class="row-check">
               <input
                 type="checkbox"
@@ -261,6 +277,14 @@
               <button
                 type="button"
                 class="btn btn-xs"
+                @click="previewSession(s)"
+              >
+                내용 보기
+              </button>
+
+              <button
+                type="button"
+                class="btn btn-xs"
                 @click="toggleArchive(s)"
               >
                 {{ s.archived ? '복원' : '보관' }}
@@ -280,6 +304,57 @@
           <div v-if="filteredSessions.length === 0" class="empty-box">
             조건에 해당하는 세션이 없습니다.
           </div>
+          </div>
+
+          <!-- 우측: 매핑 없이 세션 대화 내용 바로 확인 패널 -->
+          <aside class="session-preview-pane">
+            <div v-if="!previewData.convId" class="preview-empty">
+              좌측 세션의 [내용 보기]를 누르면 에이전트 연결 없이 대화 내역을 바로 확인할 수 있습니다.
+            </div>
+            <template v-else>
+              <div class="preview-head">
+                <div class="preview-title-wrap">
+                  <span class="preview-title">{{ previewData.title }}</span>
+                  <span class="preview-id mono">{{ previewData.convId.slice(0, 8) }}</span>
+                </div>
+                <div class="preview-head-actions">
+                  <button
+                    v-if="previewSessionItem"
+                    type="button"
+                    class="btn btn-xs"
+                    @click="toggleArchive(previewSessionItem)"
+                  >
+                    {{ previewSessionItem.archived ? '복원' : '보관' }}
+                  </button>
+                  <button
+                    v-if="previewSessionItem"
+                    type="button"
+                    class="btn btn-xs btn-danger-ghost"
+                    @click="requestDelete([previewSessionItem.convId])"
+                  >
+                    삭제
+                  </button>
+                  <button type="button" class="btn btn-xs" @click="closePreview">닫기</button>
+                </div>
+              </div>
+
+              <div v-if="previewData.loading" class="preview-empty">대화 내역을 불러오는 중...</div>
+              <div v-else-if="previewData.error" class="preview-error">{{ previewData.error }}</div>
+              <div v-else-if="previewMessages.length === 0" class="preview-empty">표시할 대화 내용이 없습니다.</div>
+              <div v-else class="preview-messages">
+                <div
+                  v-for="m in previewMessages"
+                  :key="m.id"
+                  :class="['preview-msg', m.role === 'user' ? 'is-user' : (m.isError ? 'is-error' : 'is-assistant')]"
+                >
+                  <div class="preview-msg-role mono">
+                    {{ m.role === 'user' ? 'USER' : (m.isError ? 'ERROR' : 'RESPONSE') }}
+                  </div>
+                  <div class="preview-msg-body">{{ m.content }}</div>
+                </div>
+              </div>
+            </template>
+          </aside>
         </div>
 
         <div v-if="sessionData.error" class="error-box">{{ sessionData.error }}</div>
@@ -311,6 +386,7 @@ const props = defineProps({
 const emit = defineEmits(['action']);
 
 const activeFilter = ref('active');
+const selectedWsFilter = ref('__all__');
 const searchQuery = ref('');
 const showDetailFilters = ref(false);
 const detailFilters = reactive({
@@ -369,18 +445,53 @@ const activeDetailCount = computed(() => {
   return count;
 });
 
+const workspaceOptions = computed(() => {
+  const set = new Set();
+  for (const s of allSessions.value) {
+    if (s && s.workspacePath) set.add(s.workspacePath);
+  }
+  return Array.from(set).sort((a, b) => a.localeCompare(b));
+});
+
+const previewData = computed(() =>
+  (props.sessionData && props.sessionData.sessionPreview) || { convId: '', title: '', loading: false, messages: [], error: '' }
+);
+
+const previewSessionItem = computed(() =>
+  previewData.value.convId ? allSessions.value.find(s => s.convId === previewData.value.convId) || null : null
+);
+
+const previewMessages = computed(() => {
+  const list = Array.isArray(previewData.value.messages) ? previewData.value.messages : [];
+  return list.filter(m => m && (m.role === 'user' || Boolean(m.content)));
+});
+
+function normalizeWs(p) {
+  return String(p || '').trim().replace(/[\\/]+$/, '').toLowerCase();
+}
+
 const filteredSessions = computed(() => {
   const q = (searchQuery.value || '').trim().toLowerCase();
   const minSize = parseOptionalNumber(detailFilters.minSizeMB);
   const maxSize = parseOptionalNumber(detailFilters.maxSizeMB);
   const minTok = parseOptionalNumber(detailFilters.minTokens);
   const maxTok = parseOptionalNumber(detailFilters.maxTokens);
+  const curWsKey = normalizeWs(props.sessionData && props.sessionData.targetWorkspace);
 
   return allSessions.value.filter(s => {
     if (activeFilter.value === 'active' && s.archived) return false;
     if (activeFilter.value === 'working' && !s.isWorking) return false;
     if (activeFilter.value === 'unassigned' && (s.archived || s.role)) return false;
     if (activeFilter.value === 'archived' && !s.archived) return false;
+
+    if (selectedWsFilter.value === '__current__') {
+      const sKey = normalizeWs(s.workspacePath);
+      if (!curWsKey || !sKey || (sKey !== curWsKey && !sKey.startsWith(`${curWsKey}\\`) && !sKey.startsWith(`${curWsKey}/`))) {
+        return false;
+      }
+    } else if (selectedWsFilter.value !== '__all__') {
+      if (normalizeWs(s.workspacePath) !== normalizeWs(selectedWsFilter.value)) return false;
+    }
 
     const sizeMB = Number(s.fileSizeMB || 0);
     if (minSize !== null && sizeMB < minSize) return false;
@@ -536,7 +647,23 @@ function confirmDelete() {
   });
 }
 
+function previewSession(s) {
+  if (!s || !s.convId) return;
+  emit('action', {
+    type: 'PREVIEW_SESSION_MESSAGES',
+    payload: {
+      convId: s.convId,
+      title: s.alias || s.titlePreview || s.convId.slice(0, 8)
+    }
+  });
+}
+
+function closePreview() {
+  emit('action', { type: 'CLOSE_SESSION_PREVIEW' });
+}
+
 function closeModal() {
+  emit('action', { type: 'CLOSE_SESSION_PREVIEW' });
   emit('action', { type: 'CLOSE_MODAL' });
 }
 </script>
@@ -652,11 +779,140 @@ function closeModal() {
   gap: 6px;
 }
 
+.session-split {
+  display: grid;
+  grid-template-columns: 1.3fr 1fr;
+  gap: 10px;
+  min-height: 360px;
+  max-height: 460px;
+}
+
 .session-list {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  max-height: 440px;
+  overflow-y: auto;
+  min-width: 0;
+}
+
+.ws-filter-select {
+  max-width: 220px;
+  background-color: $bg-input;
+  border: 1px solid $border-strong;
+  border-radius: 4px;
+  color: $text-primary;
+  padding: 5px 8px;
+  font-size: 11.5px;
+  outline: none;
+}
+
+.session-preview-pane {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background-color: $bg-input;
+  border: 1px solid $border-strong;
+  border-radius: 4px;
+  overflow: hidden;
+}
+
+.preview-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 10px;
+  background-color: $bg-header;
+  border-bottom: 1px solid $border-subtle;
+}
+
+.preview-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.preview-title {
+  font-size: 12px;
+  font-weight: 700;
+  color: $text-primary;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.preview-id {
+  font-size: 10.5px;
+  color: $text-muted;
+  flex-shrink: 0;
+}
+
+.preview-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.preview-empty {
+  padding: 20px 14px;
+  font-size: 12px;
+  color: $text-muted;
+  text-align: center;
+  line-height: 1.5;
+}
+
+.preview-error {
+  padding: 12px;
+  font-size: 12px;
+  color: $term-danger;
+}
+
+.preview-messages {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.preview-msg {
+  padding: 7px 9px;
+  border-radius: 4px;
+  border: 1px solid $border-subtle;
+  background-color: $bg-surface;
+
+  &.is-user {
+    border-left: 3px solid $term-blue;
+  }
+
+  &.is-assistant {
+    border-left: 3px solid $term-green;
+  }
+
+  &.is-error {
+    border-left: 3px solid $term-danger;
+  }
+}
+
+.preview-msg-role {
+  font-size: 10px;
+  font-weight: 700;
+  color: $text-muted;
+  margin-bottom: 3px;
+}
+
+.preview-msg-body {
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: $text-primary;
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 180px;
   overflow-y: auto;
 }
 
@@ -676,6 +932,11 @@ function closeModal() {
 
   &.is-archived {
     opacity: 0.72;
+  }
+
+  &.is-previewing {
+    border-color: $term-blue;
+    background-color: rgba(56, 189, 248, 0.08);
   }
 }
 

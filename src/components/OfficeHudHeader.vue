@@ -6,10 +6,10 @@
         v-model="workspaceDraft"
         class="workspace-input"
         type="text"
-        placeholder="대상 작업 경로 (예: C:\projects\my-app)"
+        placeholder="작업 경로"
         @keydown.enter="submitWorkspace"
       />
-      <button type="button" class="btn btn-primary btn-sm" @click="submitWorkspace">경로 적용</button>
+      <button type="button" class="btn btn-primary btn-sm" @click="submitWorkspace">적용</button>
     </div>
 
     <div class="hud-controls">
@@ -29,14 +29,6 @@
         <span>{{ hudInfo.bridgeConnected ? 'LIVE: ON' : '연결 대기' }}</span>
       </span>
 
-      <div class="progress-pill">
-        <span>가동</span>
-        <div class="progress-track">
-          <div class="progress-fill" :style="{ width: `${hudInfo.pipelineStats.progressPct}%` }"></div>
-        </div>
-        <span>{{ hudInfo.pipelineStats.activeCount }}/{{ hudInfo.pipelineStats.total }}</span>
-      </div>
-
       <button
         type="button"
         class="btn btn-sm token-hud-btn"
@@ -52,7 +44,7 @@
         title="세션 작업 현황 확인, 정리(보관/삭제), 작업 중 세션 종료"
         @click="emitAction('OPEN_SESSION_MODAL')"
       >
-        세션 ({{ workingSessionCount > 0 ? `작업 ${workingSessionCount} / ` : '' }}{{ activeSessionCount }})
+        세션 ({{ workingSessionCount > 0 ? `${workingSessionCount}/` : '' }}{{ activeSessionCount }})
       </button>
 
       <button
@@ -61,14 +53,6 @@
         @click="emitAction('OPEN_TEAM_MODAL')"
       >
         팀 구성 ({{ hudInfo.activeTeamCount }}/{{ hudInfo.allAgentsCount }})
-      </button>
-
-      <button
-        type="button"
-        :class="['btn', 'btn-sm', { 'btn-active': !hudInfo.canvasCollapsed }]"
-        @click="emitAction('TOGGLE_CANVAS')"
-      >
-        {{ hudInfo.canvasCollapsed ? '오피스 열기' : '오피스 접기' }}
       </button>
     </div>
   </header>

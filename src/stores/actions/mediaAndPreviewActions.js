@@ -1,0 +1,265 @@
+import { readJsonResponse } from '@/utils/http';
+import { createEmptyFilePreview } from '@/stores/officeStorePrefs';
+
+/**
+ * 문서 미리보기·세션 미리보기·첨부파일 업로드 관련 스토어 액션 처리
+ * @returns {Promise<boolean>} 액션을 처리했으면 true
+ */
+export async function handleMediaAndPreviewAction(type, payload, ctx) {
+  const {
+    selectedAgentId,
+    selectedAgent,
+    filePreview,
+    sessionPreview,
+    attachmentsByAgent,
+    workflowPhotosByAgent,
+    uploadingAttachmentsByAgent,
+    naverDraftState,
+    lastError
+  } = ctx;
+
+  const resolveAttachmentStore = target => (target === 'workflow' ? workflowPhotosByAgent : attachmentsByAgent);
+
+  switch (type) {
+    case 'OPEN_FILE_PREVIEW': {
+      const cleanHref = String((payload && payload.path) || '').trim();
+      if (!cleanHref) return true;
+      const convId = String((payload && payload.convId) || (selectedAgent.value && selectedAgent.value.convId) || '').trim();
+      const fallbackName = cleanHref.split(/[\\/]/).pop().split('#')[0] || '문서 미리보기';
+      filePreview.value = {
+        open: true,
+        loading: true,
+        name: fallbackName,
+        path: '',
+        content: '',
+        isMarkdown: /\.(md|markdown)(#.*)?$/i.test(cleanHref),
+        error: ''
+      };
+      try {
+        const res = await fetch(
+          `/api/file?path=${encodeURIComponent(cleanHref)}&convId=${encodeURIComponent(convId)}`
+        );
+        const data = await readJsonResponse(res, '문서 미리보기');
+        if (!res.ok || !data.ok) {
+          filePreview.value = {
+            ...filePreview.value,
+            loading: false,
+            error: (data && data.error) || `문서를 불러오지 못했습니다 (HTTP ${res.status}).`
+          };
+        } else {
+          const resolvedName = data.name || fallbackName;
+          filePreview.value = {
+            open: true,
+            loading: false,
+            name: resolvedName,
+            path: data.path || cleanHref,
+            content: data.content || '',
+            isMarkdown: /\.(md|markdown)$/i.test(resolvedName),
+            error: ''
+          };
+        }
+      } catch (err) {
+        filePreview.value = {
+          ...filePreview.value,
+          loading: false,
+          error: (err && err.message) || '문서 조회 중 네트워크 오류가 발생했습니다.'
+        };
+      }
+      return true;
+    }
+    case 'CLOSE_FILE_PREVIEW': {
+      filePreview.value = createEmptyFilePreview();
+      return true;
+    }
+    case 'PREVIEW_SESSION_MESSAGES': {
+      const convId = String((payload && payload.convId) || '').trim();
+      if (!convId) return true;
+      sessionPreview.value = {
+        convId,
+        title: (payload && payload.title) || convId.slice(0, 8),
+        loading: true,
+        messages: [],
+        error: ''
+      };
+      try {
+        const res = await fetch(`/api/sessions/${encodeURIComponent(convId)}/messages?limit=30`);
+        const data = await readJsonResponse(res, '세션 내용 미리보기');
+        if (!res.ok || !data.ok) {
+          sessionPreview.value = {
+            ...sessionPreview.value,
+            loading: false,
+            error: (data && data.error) || '세션 대화 내역을 불러오지 못했습니다.'
+          };
+        } else {
+          sessionPreview.value = {
+            ...sessionPreview.value,
+            loading: false,
+            messages: Array.isArray(data.messages) ? data.messages : [],
+            error: ''
+          };
+        }
+      } catch (err) {
+        sessionPreview.value = {
+          ...sessionPreview.value,
+          loading: false,
+          error: (err && err.message) || '세션 미리보기 조회 오류'
+        };
+      }
+      return true;
+    }
+    case 'CLOSE_SESSION_PREVIEW': {
+      sessionPreview.value = { convId: '', title: '', loading: false, messages: [], error: '' };
+      return true;
+    }
+    case 'UPLOAD_ATTACHMENTS': {
+      const targetAgentId = (payload && payload.agentId) || selectedAgentId.value;
+      const files = Array.isArray(payload && payload.files) ? payload.files : [];
+      const bucketRef = resolveAttachmentStore(payload && payload.target);
+      if (!targetAgentId || files.length === 0) return true;
+      const prevList = Array.isArray(bucketRef.value[targetAgentId])
+        ? bucketRef.value[targetAgentId]
+        : [];
+      const maxFiles = Math.max(1, Math.min(30, Number(payload && payload.maxFiles) || 5));
+      const remainingSlots = Math.max(0, maxFiles - prevList.length);
+      const queue = files.slice(0, remainingSlots);
+      if (queue.length === 0) {
+        lastError.value = `파일은 최대 ${maxFiles}개까지 동시에 첨부할 수 있습니다.`;
+        return true;
+      }
+      uploadingAttachmentsByAgent.value = { ...uploadingAttachmentsByAgent.value, [targetAgentId]: true };
+      try {
+        const added = [];
+        for (const file of queue) {
+          if (!file) continue;
+          if (file.size > 100 * 1024 * 1024) {
+            lastError.value = `${file.name}: 파일 크기는 최대 100MB까지 첨부할 수 있습니다.`;
+            continue;
+          }
+          const res = await fetch('/api/uploads', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/octet-stream',
+              'X-File-Name': encodeURIComponent(file.name || 'upload.bin'),
+              'X-Agent-Id': targetAgentId
+            },
+            body: file
+          });
+          const data = await readJsonResponse(res, '파일 첨부');
+          if (!res.ok || !data.ok) {
+            lastError.value = (data && data.error) || `${file.name} 업로드 실패`;
+          } else {
+            added.push({
+              name: data.name,
+              path: data.path,
+              relPath: data.relPath,
+              size: data.size,
+              isImage: Boolean(data.isImage)
+            });
+          }
+        }
+        if (added.length > 0) {
+          lastError.value = '';
+          bucketRef.value = {
+            ...bucketRef.value,
+            [targetAgentId]: prevList.concat(added)
+          };
+        }
+      } finally {
+        uploadingAttachmentsByAgent.value = { ...uploadingAttachmentsByAgent.value, [targetAgentId]: false };
+      }
+      return true;
+    }
+    case 'REMOVE_ATTACHMENT': {
+      const targetAgentId = (payload && payload.agentId) || selectedAgentId.value;
+      const targetPath = payload && payload.path;
+      const bucketRef = resolveAttachmentStore(payload && payload.target);
+      if (!targetAgentId || !targetPath) return true;
+      const prevList = Array.isArray(bucketRef.value[targetAgentId])
+        ? bucketRef.value[targetAgentId]
+        : [];
+      bucketRef.value = {
+        ...bucketRef.value,
+        [targetAgentId]: prevList.filter(item => item.path !== targetPath)
+      };
+      return true;
+    }
+    case 'CLEAR_ATTACHMENTS': {
+      const targetAgentId = (payload && payload.agentId) || selectedAgentId.value;
+      const bucketRef = resolveAttachmentStore(payload && payload.target);
+      if (!targetAgentId) return true;
+      bucketRef.value = {
+        ...bucketRef.value,
+        [targetAgentId]: []
+      };
+      return true;
+    }
+    case 'OPEN_NAVER_LOGIN': {
+      naverDraftState.value = { loading: true, message: '', error: '', needsLogin: false };
+      try {
+        const res = await fetch('/api/integrations/naver-blog/login', { method: 'POST' });
+        const data = await readJsonResponse(res, '네이버 로그인 창 열기');
+        if (!res.ok || !data.ok) {
+          naverDraftState.value = {
+            loading: false,
+            message: '',
+            error: (data && data.error) || '네이버 로그인 창 실행 실패',
+            needsLogin: true
+          };
+        } else {
+          naverDraftState.value = {
+            loading: false,
+            message: data.message || 'Chrome 창에서 로그인을 완료해 주세요.',
+            error: '',
+            needsLogin: false
+          };
+        }
+      } catch (err) {
+        naverDraftState.value = {
+          loading: false,
+          message: '',
+          error: (err && err.message) || '네이버 로그인 창 호출 오류',
+          needsLogin: true
+        };
+      }
+      return true;
+    }
+    case 'EXPORT_NAVER_DRAFT': {
+      const title = String((payload && payload.title) || '').trim();
+      const blocks = Array.isArray(payload && payload.blocks) ? payload.blocks : [];
+      naverDraftState.value = { loading: true, message: 'Chrome에서 네이버 블로그 임시저장 진행 중...', error: '', needsLogin: false };
+      try {
+        const res = await fetch('/api/integrations/naver-blog/draft', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ title, blocks })
+        });
+        const data = await readJsonResponse(res, '네이버 블로그 임시저장');
+        if (!res.ok || !data.ok) {
+          naverDraftState.value = {
+            loading: false,
+            message: '',
+            error: (data && data.error) || '네이버 블로그 임시저장 실패',
+            needsLogin: Boolean(data && data.needsLogin)
+          };
+        } else {
+          naverDraftState.value = {
+            loading: false,
+            message: data.message || '네이버 블로그 임시저장 완료',
+            error: '',
+            needsLogin: false
+          };
+        }
+      } catch (err) {
+        naverDraftState.value = {
+          loading: false,
+          message: '',
+          error: (err && err.message) || '네이버 임시저장 요청 오류',
+          needsLogin: false
+        };
+      }
+      return true;
+    }
+    default:
+      return false;
+  }
+}

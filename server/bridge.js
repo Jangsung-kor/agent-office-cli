@@ -20,15 +20,11 @@ const {
   autoDetectRulesDir,
   resolveWorkspaceAgentsSync,
   resolveWorkspaceAgents,
-  updateWorkspaceRulesDir,
-  saveWorkspaceRoster,
-  createWorkspaceAgent,
-  applyTeamBatch,
-  exportTeamConfig,
-  removeWorkspaceAgent
+  scanWorkspaceSkills
 } = require('./agentRegistry');
-const { listTeamPresets } = require('./teamPresets');
-const { translateErrorByRules, explainErrorWithProvider } = require('./errorTranslator');
+const { handleAgentRoutes } = require('./routes/agentRoutes');
+const { handleUtilityRoutes } = require('./routes/utilityRoutes');
+const { handleIntegrationRoutes } = require('./routes/integrationRoutes');
 
 // 기본 포트 3110 사용 (포트 충돌 방지)
 const PORT = Number(process.env.OFFICE_PORT || 3110);
@@ -754,7 +750,11 @@ function buildSnapshot(providerId = activeProviderId) {
     tokenSummary,
     agents: agentMap,
     sessions: sessionList,
-    manualMapping
+    manualMapping,
+    skills: scanWorkspaceSkills(getTargetWorkspace(), [
+      path.join(PROJECT_ROOT, '.agents', 'skills'),
+      path.join(os.homedir(), '.gemini', 'antigravity-cli', 'skills')
+    ])
   };
 }
 
@@ -1222,113 +1222,18 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
-  // 4-1. 전체 에이전트 카탈로그 및 활성 팀원 조회
-  if (req.method === 'GET' && urlPath === '/api/agents') {
-    try {
-      const refresh = parsedUrl.searchParams.get('refresh') === '1';
-      const data = await refreshWorkspaceRoster(refresh);
-      broadcastSnapshot();
-      sendJson(res, 200, { ok: true, ...data });
-    } catch (e) {
-      sendJson(res, 400, { ok: false, error: e.message });
-    }
-    return;
-  }
-
-  // 4-1b. 단일 프로젝트 규칙 하위 경로 변경 및 즉시 재스캔
-  if (req.method === 'POST' && urlPath === '/api/agents/scan') {
-    try {
-      const body = await readRequestBody(req);
-      const ws = getTargetWorkspace();
-      workspaceRoster = await updateWorkspaceRulesDir(CONFIG_FILE, ws, body.rulesDir, getRosterOpts());
-      broadcastSnapshot();
-      sendJson(res, 200, { ok: true, ...workspaceRoster });
-    } catch (e) {
-      sendJson(res, 400, { ok: false, error: e.message });
-    }
-    return;
-  }
-
-  // 4-2. 현재 프로젝트에서 함께 일할 팀원(로스터) 저장
-  if (req.method === 'POST' && urlPath === '/api/agents/roster') {
-    try {
-      const body = await readRequestBody(req);
-      const ws = getTargetWorkspace();
-      workspaceRoster = await saveWorkspaceRoster(CONFIG_FILE, ws, {
-        activeAgentIds: body.activeAgentIds,
-        rulesDir: body.rulesDir
-      }, getRosterOpts());
-      broadcastSnapshot();
-      sendJson(res, 200, { ok: true, ...workspaceRoster });
-    } catch (e) {
-      sendJson(res, 400, { ok: false, error: e.message });
-    }
-    return;
-  }
-
-  // 4-3. 새 에이전트 생성 또는 프로젝트 연결
-  if (req.method === 'POST' && urlPath === '/api/agents/create') {
-    try {
-      const body = await readRequestBody(req);
-      const ws = getTargetWorkspace();
-      workspaceRoster = await createWorkspaceAgent(CONFIG_FILE, ws, body, getRosterOpts());
-      broadcastSnapshot();
-      sendJson(res, 200, { ok: true, ...workspaceRoster });
-    } catch (e) {
-      sendJson(res, 400, { ok: false, error: e.message });
-    }
-    return;
-  }
-
-  // 4-4. CUSTOM 에이전트 등록 해제 (실제 파일/폴더는 삭제하지 않음)
-  if (req.method === 'POST' && urlPath === '/api/agents/remove') {
-    try {
-      const body = await readRequestBody(req);
-      const ws = getTargetWorkspace();
-      workspaceRoster = await removeWorkspaceAgent(CONFIG_FILE, ws, body.agentId || body.id, getRosterOpts());
-      broadcastSnapshot();
-      sendJson(res, 200, { ok: true, ...workspaceRoster });
-    } catch (e) {
-      sendJson(res, 400, { ok: false, error: e.message });
-    }
-    return;
-  }
-
-  // 4-5. 범용 팀 프리셋 목록 및 현재 팀 구성(Export) 조회
-  if (req.method === 'GET' && urlPath === '/api/agents/presets') {
-    try {
-      const ws = getTargetWorkspace();
-      sendJson(res, 200, {
-        ok: true,
-        presets: listTeamPresets(),
-        currentTeam: exportTeamConfig(CONFIG_FILE, ws, getRosterOpts())
-      });
-    } catch (e) {
-      sendJson(res, 400, { ok: false, error: e.message });
-    }
-    return;
-  }
-
-  // 4-6. 프리셋/JSON 기반 다수 에이전트 일괄 생성 및 팀 편성
-  if (req.method === 'POST' && urlPath === '/api/agents/apply-batch') {
-    try {
-      const body = await readRequestBody(req);
-      const ws = getTargetWorkspace();
-      workspaceRoster = await applyTeamBatch(CONFIG_FILE, ws, body, getRosterOpts());
-      broadcastSnapshot();
-      sendJson(res, 200, { ok: true, ...workspaceRoster });
-    } catch (e) {
-      sendJson(res, 400, { ok: false, error: e.message });
-    }
-    return;
-  }
-
-  // 5. 사용 가능한 모델 목록 조회
-  if (req.method === 'GET' && urlPath === '/api/models') {
-    const refresh = parsedUrl.searchParams.get('refresh') === '1';
-    const provider = getActiveProvider();
-    const models = await provider.getModels(refresh);
-    sendJson(res, 200, { ok: true, providerId: provider.id, models });
+  // 4~5. 에이전트 로스터·프리셋·모델 조회 라우트 위임
+  if (await handleAgentRoutes(req, res, urlPath, parsedUrl, {
+    CONFIG_FILE,
+    getTargetWorkspace,
+    getRosterOpts,
+    getActiveProvider,
+    refreshWorkspaceRoster,
+    setWorkspaceRoster: next => { workspaceRoster = next; },
+    broadcastSnapshot,
+    readRequestBody,
+    sendJson
+  })) {
     return;
   }
 
@@ -1438,11 +1343,26 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
+  // 8-2. 파일 업로드 라우트 위임
+  if (req.method === 'POST' && urlPath === '/api/uploads') {
+    await handleUtilityRoutes(req, res, urlPath, {
+      PROJECT_ROOT,
+      getTargetWorkspace,
+      getWorkspaceRoster: () => workspaceRoster,
+      isValidAgentId,
+      resolveAgentWorkspace,
+      getActiveProvider,
+      readRequestBody,
+      sendJson
+    });
+    return;
+  }
+
   // 9. CLI 프롬프트 실행 (활성 프로바이더 어댑터로 위임)
   if (req.method === 'POST' && urlPath === '/api/prompt') {
     try {
       const body = await readRequestBody(req);
-      const { agentId, convId, modelId, effort, mode, skipPermissions, prompt, createNew } = body;
+      const { agentId, convId, modelId, effort, mode, skipPermissions, prompt, attachments, createNew } = body;
 
       if (!isValidAgentId(agentId)) {
         sendJson(res, 400, { ok: false, error: '유효하지 않은 agentId: ' + agentId });
@@ -1494,8 +1414,18 @@ const server = http.createServer(async (req, res) => {
         runtime.abortedSessions.delete(targetConvId);
       }
 
-      // 새 세션 시작 시 Antigravity/Codex 모두 선택된 담당자 지침 파일 및 팀 위임 규약을 참조하도록 1줄 컨텍스트 부착
-      let execPrompt = cleanPrompt;
+      // 첨부 파일 경로가 전달된 경우 Antigravity/Codex 모두 파일을 읽을 수 있도록 프롬프트에 명시
+      const validAttachments = Array.isArray(attachments)
+        ? attachments
+            .filter(att => att && typeof att.path === 'string' && att.path.trim() && fs.existsSync(att.path.trim()))
+            .slice(0, 5)
+        : [];
+      const attachmentText = validAttachments.length > 0
+        ? validAttachments.map(att => `[첨부 파일: ${att.relPath || att.path}]`).join('\n')
+        : '';
+      const imagePaths = validAttachments.filter(att => att.isImage).map(att => att.path.trim());
+      const displayPrompt = attachmentText ? `${cleanPrompt}\n${attachmentText}` : cleanPrompt;
+      let execPrompt = displayPrompt;
       const agentCwd = resolveAgentWorkspace(agentId);
       if (!targetConvId && agentSnap) {
         const ctxParts = [];
@@ -1524,7 +1454,7 @@ const server = http.createServer(async (req, res) => {
         }
 
         if (ctxParts.length > 1 || (agentSnap.domainPath && !agentSnap.domainPath.includes('('))) {
-          execPrompt = `[${ctxParts.join(' | ')}]\n${cleanPrompt}`;
+          execPrompt = `[${ctxParts.join(' | ')}]\n${displayPrompt}`;
         }
       }
 
@@ -1535,8 +1465,9 @@ const server = http.createServer(async (req, res) => {
         effort: normalized.effort,
         mode: normalized.mode,
         skipPermissions: skipPermissions !== false,
-        prompt: cleanPrompt,
+        prompt: displayPrompt,
         execPrompt,
+        imagePaths,
         cwd: agentCwd,
         mappingFile,
         runningJobs: runtime.runningJobs,
@@ -1606,144 +1537,26 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
-  // 10-2. CLI 오류 원문 해석 (0토큰 규칙 해석 + 세션 격리 단발 AI 해석)
-  if (req.method === 'POST' && urlPath === '/api/error/explain') {
-    try {
-      const body = await readRequestBody(req);
-      const errorText = typeof body.errorText === 'string' ? body.errorText.trim() : '';
-      const commandLine = typeof body.commandLine === 'string' ? body.commandLine.trim() : '';
-      const mode = body.mode === 'rule' ? 'rule' : 'ai';
-      const agentId = isValidAgentId(body.agentId) ? body.agentId : 'Master';
-      if (!errorText) {
-        sendJson(res, 400, { ok: false, error: '해석할 오류 로그가 비어 있습니다.' });
-        return;
-      }
-
-      const ruleHint = translateErrorByRules(errorText);
-      if (mode === 'rule') {
-        sendJson(res, 200, { ok: true, mode: 'rule', ruleHint, aiExplanation: null });
-        return;
-      }
-
-      if (!ruleHint.aiExplainable) {
-        sendJson(res, 200, {
-          ok: true,
-          mode: 'rule_fallback',
-          ruleHint,
-          aiExplanation: null,
-          skippedReason: '인증·쿼터·네트워크·세션 만료 오류는 추가 AI 호출 없이 1차 규칙 안내로 대체했습니다.'
-        });
-        return;
-      }
-
-      const provider = getActiveProvider();
-      const explained = await explainErrorWithProvider({
-        provider,
-        errorText,
-        commandLine,
-        cwd: resolveAgentWorkspace(agentId)
-      });
-      sendJson(res, 200, {
-        ok: true,
-        mode: 'ai',
-        ruleHint,
-        modelUsed: explained.modelUsed,
-        tokensUsed: explained.tokensUsed,
-        aiExplanation: explained.aiExplanation
-      });
-    } catch (e) {
-      sendJson(res, 400, { ok: false, error: e.message });
-    }
+  // 10~11. 오류 해석·문서 미리보기·안전 종료·외부 연동 라우트 위임
+  if (await handleIntegrationRoutes(req, res, urlPath, {
+    PROJECT_ROOT,
+    getWorkspaceRoster: () => workspaceRoster,
+    readRequestBody,
+    sendJson
+  })) {
     return;
   }
 
-  // 10-1. 허용 경로 내 문서/텍스트 파일 안전 조회 (아티팩트·마크다운 미리보기용)
-  if (req.method === 'GET' && urlPath === '/api/file') {
-    try {
-      const reqUrl = new URL(req.url, 'http://127.0.0.1');
-      let rawPath = (reqUrl.searchParams.get('path') || '').trim();
-      const convId = (reqUrl.searchParams.get('convId') || '').trim();
-      if (!rawPath) {
-        sendJson(res, 400, { ok: false, error: '조회할 파일 경로(path)가 비어 있습니다.' });
-        return;
-      }
-
-      rawPath = rawPath.split('#')[0];
-      if (rawPath.startsWith('file:///')) {
-        rawPath = decodeURIComponent(rawPath.slice(8));
-        if (process.platform !== 'win32' && !rawPath.startsWith('/')) {
-          rawPath = '/' + rawPath;
-        }
-      } else if (rawPath.startsWith('file://')) {
-        rawPath = decodeURIComponent(rawPath.slice(7));
-      }
-
-      const baseWorkspace = path.resolve(workspaceRoster.targetWorkspace || PROJECT_ROOT);
-      const allowedRoots = [
-        baseWorkspace,
-        path.resolve(os.homedir(), '.gemini', 'antigravity-cli', 'brain'),
-        path.resolve(os.homedir(), '.gemini', 'antigravity', 'brain')
-      ];
-
-      const isUnderAllowedRoot = candidate => {
-        const resolved = path.resolve(candidate);
-        const cmpResolved = process.platform === 'win32' ? resolved.toLowerCase() : resolved;
-        return allowedRoots.some(root => {
-          const cmpRoot = process.platform === 'win32' ? root.toLowerCase() : root;
-          return cmpResolved === cmpRoot || cmpResolved.startsWith(cmpRoot + path.sep);
-        });
-      };
-
-      let targetPath = null;
-      if (path.isAbsolute(rawPath)) {
-        targetPath = path.resolve(rawPath);
-      } else {
-        const cleanRel = rawPath.replace(/^[/\\]+/, '');
-        const candidates = [];
-        if (convId && !convId.includes('..') && !convId.includes('/') && !convId.includes('\\')) {
-          candidates.push(path.join(os.homedir(), '.gemini', 'antigravity-cli', 'brain', convId, cleanRel));
-          candidates.push(path.join(os.homedir(), '.gemini', 'antigravity', 'brain', convId, cleanRel));
-        }
-        candidates.push(path.join(baseWorkspace, cleanRel));
-        targetPath = candidates.find(c => isUnderAllowedRoot(c) && fs.existsSync(c)) || candidates[candidates.length - 1];
-      }
-
-      if (!isUnderAllowedRoot(targetPath)) {
-        sendJson(res, 403, { ok: false, error: '허용된 작업 폴더 및 세션 아티팩트 경로 밖의 파일은 조회할 수 없습니다.' });
-        return;
-      }
-      if (!fs.existsSync(targetPath)) {
-        sendJson(res, 404, { ok: false, error: `파일을 찾을 수 없습니다: ${targetPath}` });
-        return;
-      }
-      const stat = fs.statSync(targetPath);
-      if (!stat.isFile()) {
-        sendJson(res, 400, { ok: false, error: '디렉터리가 아닌 파일만 조회할 수 있습니다.' });
-        return;
-      }
-      if (stat.size > 512 * 1024) {
-        sendJson(res, 413, { ok: false, error: '512KB를 초과하는 파일은 미리보기를 지원하지 않습니다.' });
-        return;
-      }
-
-      const content = fs.readFileSync(targetPath, 'utf8');
-      sendJson(res, 200, {
-        ok: true,
-        path: targetPath,
-        name: path.basename(targetPath),
-        size: stat.size,
-        content
-      });
-    } catch (e) {
-      sendJson(res, 400, { ok: false, error: e.message });
-    }
-    return;
-  }
-
-  // 11. 안전 종료
-  if (req.method === 'POST' && urlPath === '/api/shutdown') {
-    sendJson(res, 200, { ok: true });
-    setTimeout(() => process.exit(0), 100);
+  if (await handleUtilityRoutes(req, res, urlPath, {
+    PROJECT_ROOT,
+    getTargetWorkspace,
+    getWorkspaceRoster: () => workspaceRoster,
+    isValidAgentId,
+    resolveAgentWorkspace,
+    getActiveProvider,
+    readRequestBody,
+    sendJson
+  })) {
     return;
   }
 

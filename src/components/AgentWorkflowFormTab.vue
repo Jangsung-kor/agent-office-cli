@@ -1,0 +1,485 @@
+<template>
+  <div class="workflow-form-scroll">
+    <div class="wf-top-row">
+      <label class="wf-select-group">
+        <span class="wf-label">템플릿</span>
+        <select v-model="selectedTemplate" class="wf-select" :disabled="formData.isBusy">
+          <option v-for="tpl in WORKFLOW_TEMPLATES" :key="tpl.id" :value="tpl.id">
+            {{ tpl.label }}
+          </option>
+        </select>
+      </label>
+
+      <label class="wf-select-group">
+        <span class="wf-label">말투</span>
+        <select v-model="selectedTone" class="wf-select" :disabled="formData.isBusy">
+          <option v-for="t in BLOG_TONE_OPTIONS" :key="t.id" :value="t.id">
+            {{ t.label }}
+          </option>
+        </select>
+      </label>
+    </div>
+
+    <div class="wf-field">
+      <label class="wf-field-label" for="wf-guideline">가이드라인</label>
+      <textarea
+        id="wf-guideline"
+        v-model="guideline"
+        class="wf-textarea"
+        rows="5"
+        :disabled="formData.isBusy"
+        placeholder="업체 가이드라인(키워드·글자 수·필수 조건) 붙여넣기"
+      ></textarea>
+    </div>
+
+    <div class="wf-field">
+      <div class="wf-field-head">
+        <span class="wf-field-label">방문 사진 ({{ attachments.length }}/{{ MAX_WORKFLOW_PHOTOS }})</span>
+        <div class="wf-photo-actions">
+          <button
+            type="button"
+            class="wf-btn-sub"
+            :disabled="formData.isBusy || formData.uploadingAttachments || attachments.length >= MAX_WORKFLOW_PHOTOS"
+            @click="triggerPhotoPicker"
+          >
+            {{ formData.uploadingAttachments ? '업로드 중...' : '사진 추가' }}
+          </button>
+          <button
+            v-if="attachments.length > 0"
+            type="button"
+            class="wf-btn-sub"
+            :disabled="formData.isBusy"
+            @click="clearAllPhotos"
+          >
+            초기화
+          </button>
+        </div>
+      </div>
+
+      <input
+        ref="photoInputRef"
+        type="file"
+        accept="image/*"
+        multiple
+        class="wf-hidden-input"
+        @change="onPhotoInputChange"
+      />
+
+      <div
+        :class="['wf-dropzone', { 'is-dragging': isDragging }]"
+        @dragenter.prevent="isDragging = true"
+        @dragover.prevent="isDragging = true"
+        @dragleave.prevent="isDragging = false"
+        @drop.prevent="onPhotoDrop"
+      >
+        <div v-if="attachments.length === 0" class="wf-drop-empty">
+          사진을 드래그하거나 [사진 추가]로 첨부 (최대 {{ MAX_WORKFLOW_PHOTOS }}장)
+        </div>
+        <div v-else class="wf-photo-chips">
+          <span v-for="(file, idx) in attachments" :key="file.path" class="wf-photo-chip">
+            <img
+              v-if="file.isImage && file.path"
+              :src="buildThumbUrl(file.path)"
+              :alt="file.name"
+              class="wf-chip-thumb"
+              loading="lazy"
+            />
+            <span class="wf-chip-idx mono">{{ idx + 1 }}</span>
+            <span class="wf-chip-name" :title="file.name">{{ file.name }}</span>
+            <button
+              type="button"
+              class="wf-chip-rm"
+              :disabled="formData.isBusy"
+              @click="removePhoto(file.path)"
+            >
+              ×
+            </button>
+          </span>
+        </div>
+      </div>
+    </div>
+
+    <div class="wf-field">
+      <label class="wf-field-label" for="wf-memo">한 줄 메모 (선택)</label>
+      <input
+        id="wf-memo"
+        v-model="memo"
+        type="text"
+        class="wf-input"
+        :disabled="formData.isBusy"
+        placeholder="맛·분위기·주차 등 실제 체험 포인트"
+      />
+    </div>
+
+    <div class="wf-footer">
+      <button
+        v-if="formData.isBusy"
+        type="button"
+        class="wf-btn-danger"
+        @click="stopWorkflow"
+      >
+        중단
+      </button>
+      <button
+        v-else
+        type="button"
+        class="wf-btn-primary"
+        :disabled="!canSubmit"
+        @click="submitWorkflow"
+      >
+        초안 작성 시작
+      </button>
+    </div>
+
+    <AgentBlogPreviewCard
+      v-if="formData.latestBlogDraft"
+      :draft="formData.latestBlogDraft"
+      :agent-id="formData.agentId"
+      :is-busy="formData.isBusy"
+      :naver-draft-state="formData.naverDraftState"
+      @action="onPreviewAction"
+    />
+  </div>
+</template>
+
+<script setup>
+import { ref, computed } from 'vue';
+import AgentBlogPreviewCard from '@/components/AgentBlogPreviewCard.vue';
+import {
+  BLOG_TONE_OPTIONS,
+  WORKFLOW_TEMPLATES,
+  buildExperienceBlogPrompt
+} from '@/utils/workflowPromptBuilder';
+
+const MAX_WORKFLOW_PHOTOS = 30;
+
+const props = defineProps({
+  formData: {
+    type: Object,
+    required: true
+  }
+});
+
+const emit = defineEmits(['action']);
+
+const selectedTemplate = ref(WORKFLOW_TEMPLATES[0].id);
+const selectedTone = ref(BLOG_TONE_OPTIONS[0].id);
+const guideline = ref('');
+const memo = ref('');
+const isDragging = ref(false);
+const photoInputRef = ref(null);
+
+const attachments = computed(() =>
+  Array.isArray(props.formData && props.formData.attachments) ? props.formData.attachments : []
+);
+
+const canSubmit = computed(() =>
+  !props.formData.isBusy &&
+  !props.formData.uploadingAttachments &&
+  (guideline.value.trim().length > 0 || attachments.value.length > 0 || memo.value.trim().length > 0)
+);
+
+function triggerPhotoPicker() {
+  if (photoInputRef.value) {
+    photoInputRef.value.value = '';
+    photoInputRef.value.click();
+  }
+}
+
+function uploadPhotoFiles(fileList) {
+  const files = Array.from(fileList || []).filter(Boolean);
+  if (files.length === 0) return;
+  emit('action', {
+    type: 'UPLOAD_ATTACHMENTS',
+    payload: {
+      agentId: props.formData.agentId,
+      target: 'workflow',
+      files,
+      maxFiles: MAX_WORKFLOW_PHOTOS
+    }
+  });
+}
+
+function onPhotoInputChange(ev) {
+  uploadPhotoFiles(ev.target && ev.target.files);
+}
+
+function onPhotoDrop(ev) {
+  isDragging.value = false;
+  uploadPhotoFiles(ev.dataTransfer && ev.dataTransfer.files);
+}
+
+function removePhoto(path) {
+  emit('action', {
+    type: 'REMOVE_ATTACHMENT',
+    payload: { agentId: props.formData.agentId, target: 'workflow', path }
+  });
+}
+
+function clearAllPhotos() {
+  emit('action', {
+    type: 'CLEAR_ATTACHMENTS',
+    payload: { agentId: props.formData.agentId, target: 'workflow' }
+  });
+}
+
+function stopWorkflow() {
+  emit('action', {
+    type: 'STOP_PROMPT',
+    payload: { agentId: props.formData.agentId }
+  });
+}
+
+function buildThumbUrl(absPath) {
+  return `/api/file/raw?path=${encodeURIComponent(absPath)}`;
+}
+
+function onPreviewAction(action) {
+  if (action && action.type) {
+    emit('action', action);
+  }
+}
+
+function submitWorkflow() {
+  if (!canSubmit.value) return;
+  const prompt = buildExperienceBlogPrompt({
+    guideline: guideline.value,
+    tone: selectedTone.value,
+    memo: memo.value,
+    attachments: attachments.value
+  });
+  emit('action', {
+    type: 'SEND_PROMPT',
+    payload: {
+      agentId: props.formData.agentId,
+      prompt
+    }
+  });
+}
+</script>
+
+<style lang="scss" scoped>
+.workflow-form-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  font-family: $font-sans;
+  color: $text-primary;
+}
+
+.wf-top-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.wf-select-group {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.wf-label,
+.wf-field-label {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: $text-secondary;
+}
+
+.wf-select,
+.wf-input,
+.wf-textarea {
+  background-color: $bg-input;
+  border: 1px solid $border-strong;
+  border-radius: 4px;
+  color: $text-primary;
+  font-family: $font-sans;
+  font-size: 12.5px;
+  outline: none;
+
+  &:focus {
+    border-color: $state-working;
+  }
+
+  &:disabled {
+    opacity: 0.6;
+    cursor: not-allowed;
+  }
+}
+
+.wf-select {
+  height: 28px;
+  padding: 0 8px;
+}
+
+.wf-input {
+  height: 32px;
+  padding: 0 10px;
+  width: 100%;
+}
+
+.wf-textarea {
+  width: 100%;
+  padding: 8px 10px;
+  resize: vertical;
+  line-height: 1.5;
+}
+
+.wf-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.wf-field-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.wf-photo-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.wf-hidden-input {
+  display: none;
+}
+
+.wf-dropzone {
+  min-height: 68px;
+  padding: 10px;
+  background-color: $bg-surface;
+  border: 1px dashed $border-strong;
+  border-radius: 4px;
+
+  &.is-dragging {
+    border-color: $state-working;
+    background-color: $bg-elevated;
+  }
+}
+
+.wf-drop-empty {
+  font-size: 12px;
+  color: $text-muted;
+  text-align: center;
+  padding: 12px 0;
+}
+
+.wf-photo-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.wf-photo-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 7px;
+  background-color: $bg-elevated;
+  border: 1px solid $border-subtle;
+  border-radius: 3px;
+  font-size: 11.5px;
+  max-width: 200px;
+}
+
+.wf-chip-thumb {
+  width: 20px;
+  height: 20px;
+  object-fit: cover;
+  border-radius: 2px;
+  flex-shrink: 0;
+}
+
+.wf-chip-idx {
+  color: $term-blue;
+  font-size: 10.5px;
+  font-weight: 700;
+}
+
+.wf-chip-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: $text-primary;
+}
+
+.wf-chip-rm {
+  background: transparent;
+  border: none;
+  color: $text-muted;
+  cursor: pointer;
+  padding: 0 2px;
+  font-size: 13px;
+  line-height: 1;
+
+  &:hover {
+    color: $term-danger;
+  }
+}
+
+.wf-footer {
+  display: flex;
+  justify-content: flex-end;
+  padding-top: 4px;
+}
+
+.wf-btn-sub {
+  padding: 3px 8px;
+  background-color: $bg-elevated;
+  border: 1px solid $border-strong;
+  border-radius: 3px;
+  color: $text-secondary;
+  font-size: 11px;
+  cursor: pointer;
+
+  &:hover:not(:disabled) {
+    color: $text-primary;
+    background-color: $bg-hover;
+  }
+
+  &:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+  }
+}
+
+.wf-btn-primary {
+  padding: 7px 16px;
+  background-color: $navy-accent;
+  border: 1px solid $navy-border;
+  border-radius: 4px;
+  color: $text-primary;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+
+  &:hover:not(:disabled) {
+    background-color: $navy-accent-hover;
+  }
+
+  &:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+  }
+}
+
+.wf-btn-danger {
+  padding: 7px 16px;
+  background-color: $bg-error-box;
+  border: 1px solid $border-error-box;
+  border-radius: 4px;
+  color: $term-danger;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+</style>

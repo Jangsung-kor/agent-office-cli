@@ -1008,6 +1008,7 @@ function startCodexPromptJob({
   mode,
   prompt,
   execPrompt,
+  imagePaths,
   cwd,
   mappingFile,
   runningJobs,
@@ -1026,6 +1027,13 @@ function startCodexPromptJob({
     args.push('resume');
   }
   args.push('--json', '--skip-git-repo-check', '-m', modelId);
+  if (Array.isArray(imagePaths)) {
+    for (const imgPath of imagePaths) {
+      if (typeof imgPath === 'string' && imgPath.trim()) {
+        args.push('-i', imgPath.trim());
+      }
+    }
+  }
   if (!convId) {
     args.push('-C', cwd, '-s', sandboxValue);
   } else {

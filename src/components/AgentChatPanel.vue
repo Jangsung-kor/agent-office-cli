@@ -8,36 +8,47 @@
           :class="['tab-btn', { 'is-active': activeTab === 'chat' }]"
           @click="activeTab = 'chat'"
         >
-          대화 및 답변
+          대화
         </button>
         <button
           type="button"
           :class="['tab-btn', { 'is-active': activeTab === 'raw' }]"
           @click="activeTab = 'raw'"
         >
-          실행 로그 (Raw)
+          실행 로그
+        </button>
+        <button
+          type="button"
+          :class="['tab-btn', { 'is-active': activeTab === 'workflow' }]"
+          @click="activeTab = 'workflow'"
+        >
+          작업 폼
         </button>
       </div>
 
       <div class="toolbar-actions">
-        <div class="font-ctrl" title="대화 및 로그 글자 크기 조절">
-          <button
-            type="button"
-            class="tool-btn font-btn"
-            :disabled="chatFontSize <= MIN_FONT_SIZE"
-            @click="adjustFontSize(-1)"
-          >
-            A-
-          </button>
+        <div class="font-stepper" title="대화 및 로그 글자 크기 조절">
           <span class="font-size-val">{{ chatFontSize }}px</span>
-          <button
-            type="button"
-            class="tool-btn font-btn"
-            :disabled="chatFontSize >= MAX_FONT_SIZE"
-            @click="adjustFontSize(1)"
-          >
-            A+
-          </button>
+          <div class="font-arrows">
+            <button
+              type="button"
+              class="font-arrow-btn"
+              :disabled="chatFontSize >= MAX_FONT_SIZE"
+              aria-label="글자 크게"
+              @click="adjustFontSize(1)"
+            >
+              ▲
+            </button>
+            <button
+              type="button"
+              class="font-arrow-btn"
+              :disabled="chatFontSize <= MIN_FONT_SIZE"
+              aria-label="글자 작게"
+              @click="adjustFontSize(-1)"
+            >
+              ▼
+            </button>
+          </div>
         </div>
 
         <span class="meta-count">
@@ -57,23 +68,7 @@
     </div>
 
     <!-- 현재 세션 토큰 사용량 요약 바 -->
-    <div v-if="panelData.agent.convId && sessionTokenStats" class="session-token-bar">
-      <div class="token-stats-group mono">
-        <span class="token-badge is-total">누적 {{ formatTokens(sessionTokenStats.totalTokens) }}</span>
-        <span class="token-item">입력 {{ formatTokens(sessionTokenStats.inputTokens) }}</span>
-        <span class="token-item c-green">
-          캐시 {{ formatTokens(sessionTokenStats.cacheReadTokens) }} ({{ sessionCacheHitPct }}%)
-        </span>
-        <span class="token-item c-blue">출력 {{ formatTokens(sessionTokenStats.outputTokens) }}</span>
-        <span v-if="sessionTokenStats.lastContextTokens > 0" class="token-item">
-          컨텍스트 {{ formatTokens(sessionTokenStats.lastContextTokens) }}<template v-if="sessionTokenStats.contextWindow"> / {{ formatTokens(sessionTokenStats.contextWindow) }}</template>
-        </span>
-        <span v-if="sessionPeriodLabel" class="token-item">기간 {{ sessionPeriodLabel }}</span>
-      </div>
-      <button type="button" class="token-detail-btn" @click="emitAction('OPEN_TOKEN_MODAL')">
-        전체 토큰 보기
-      </button>
-    </div>
+    <AgentSessionTokenBar :bar-data="sessionTokenBarData" @action="onChildAction" />
 
     <!-- [탭 1] 대화 및 실시간 답변 스레드 (터미널 + 구조화 박스) -->
     <div
@@ -84,21 +79,12 @@
       @scroll="onScrollContainer"
       @click="onMarkdownClick"
     >
-      <div class="boot-line">
-        <span class="prompt-prefix">❯</span>
-        <span class="cmd-echo">{{ panelData.cliCommand || 'agy' }} attach --agent {{ panelData.agent.id }}</span>
-      </div>
-      <div class="boot-meta">
-        [DIR] workspace={{ panelData.targetWorkspace || '-' }} | tool={{ panelData.agent.currentTool || '-' }}
-      </div>
-
       <div v-if="!panelData.agent.convId && !panelData.activeStream" class="empty-guide">
-        <div class="c-muted">[INFO] 현재 {{ panelData.agent.name || panelData.agent.id }}에 연결된 CLI 세션이 없습니다.</div>
-        <div class="c-muted">상단 매핑 드롭다운에서 기존 세션을 연결하거나 하단 콘솔에서 새 프롬프트를 실행하세요.</div>
+        <div class="c-muted">연결된 세션 없음</div>
       </div>
 
       <div v-else-if="panelData.messagesLoading && panelData.messages.length === 0" class="empty-guide">
-        <span class="c-blue">[LOAD]</span> CLI 세션 대화 이력을 불러오는 중입니다...
+        불러오는 중...
       </div>
 
       <!-- 과거 대화 스레드 (순수 USER / RESPONSE / ERROR 중심 표시) -->
@@ -388,84 +374,38 @@
     </div>
 
     <!-- [탭 2] 도구 호출 이력 · Raw 스트림 · 요약 실행 로그 -->
-    <div
+    <AgentRawLogTab
       v-show="activeTab === 'raw'"
-      ref="rawScrollRef"
-      class="terminal-scroll raw-console"
-      :style="{ fontSize: `${Math.max(11, chatFontSize - 1)}px` }"
-    >
-      <div class="log-section-head">도구 호출 이력 ({{ totalToolCallCount }})</div>
-      <div v-if="toolHistoryEntries.length === 0" class="c-muted">
-        기록된 도구 호출 이력이 없습니다.
-      </div>
-      <div v-else class="tool-history-list">
-        <div v-for="entry in toolHistoryEntries" :key="entry.id" class="tool-history-step">
-          <div v-for="(tc, idx) in entry.toolCalls" :key="`${entry.id}-${idx}`" class="tool-detail-row">
-            <span v-if="entry.timestamp" class="c-muted">[{{ formatClock(entry.timestamp) }}]</span>
-            <span class="tool-name">{{ tc.name }}</span>
-            <span v-if="tc.target" class="tool-target">{{ tc.target }}</span>
-          </div>
-        </div>
-      </div>
+      ref="rawTabRef"
+      :log-data="rawLogTabData"
+    />
 
-      <div class="log-section-head summary-head">실시간 stream-json / stderr 출력 ({{ panelData.rawStreamLogs.length }})</div>
-      <div v-if="panelData.rawStreamLogs.length === 0" class="c-muted">
-        실시간 CLI 실행 시 수신되는 NDJSON 및 stderr 원문이 여기에 표시됩니다.
-      </div>
-      <div v-for="(entry, idx) in panelData.rawStreamLogs" :key="`raw-${idx}`" class="raw-line">
-        <span class="c-muted">[{{ entry.time }}]</span> {{ entry.line }}
-      </div>
-
-      <div class="log-section-head summary-head">요약 상태 로그 ({{ panelData.agent.logs.length }})</div>
-      <div v-if="panelData.agent.logs.length === 0" class="c-muted">요약 로그 없음</div>
-      <div
-        v-for="(log, idx) in panelData.agent.logs"
-        :key="`sum-${idx}`"
-        :class="['raw-line', log.level === 'warn' ? 'c-yellow' : (log.level === 'done' ? 'c-green' : 'c-text')]"
-      >
-        <span class="c-muted">[{{ log.time }}]</span> {{ log.message }}
-      </div>
-    </div>
+    <!-- [탭 3] 비개발자·반복 업무용 작업 폼 -->
+    <AgentWorkflowFormTab
+      v-show="activeTab === 'workflow'"
+      :form-data="workflowFormData"
+      @action="onWorkflowAction"
+    />
 
     <!-- 문서·아티팩트(.md 등) 미리보기 모달 -->
-    <BaseModal
-      :visible="filePreview.open"
-      max-width="860px"
-      max-height="86vh"
-      body-gap="0px"
-      @close="closeFilePreview"
-    >
-      <template #header>
-        <div class="file-preview-meta">
-          <span class="file-preview-name">{{ filePreview.name || '문서 미리보기' }}</span>
-          <span v-if="filePreview.path" class="file-preview-path mono" :title="filePreview.path">{{ filePreview.path }}</span>
-        </div>
-      </template>
-      <template #header-actions>
-        <button v-if="filePreview.path" type="button" class="tool-btn" @click="copyPreviewPath">
-          {{ previewCopied ? '복사됨' : '경로 복사' }}
-        </button>
-      </template>
-      <div v-if="filePreview.loading" class="c-muted">문서를 불러오는 중입니다...</div>
-      <div v-else-if="filePreview.error" class="friendly-err">{{ filePreview.error }}</div>
-      <!-- eslint-disable-next-line vue/no-v-html -->
-      <div
-        v-else-if="filePreview.isMarkdown"
-        class="markdown-body"
-        v-html="renderMarkdown(filePreview.content)"
-      ></div>
-      <pre v-else class="file-preview-pre">{{ filePreview.content }}</pre>
-    </BaseModal>
+    <AgentFilePreviewModal
+      :file-preview="filePreview"
+      @action="onChildAction"
+    />
   </div>
 </template>
 
 <script setup>
 import { ref, reactive, computed, watch, nextTick } from 'vue';
-import BaseModal from '@/components/BaseModal.vue';
+import AgentSessionTokenBar from '@/components/AgentSessionTokenBar.vue';
+import AgentRawLogTab from '@/components/AgentRawLogTab.vue';
+import AgentFilePreviewModal from '@/components/AgentFilePreviewModal.vue';
+import AgentWorkflowFormTab from '@/components/AgentWorkflowFormTab.vue';
 import { renderMarkdown } from '@/utils/markdown';
-import { formatTokens, toLocalDateKey, formatPeriodRange } from '@/utils/formatters';
+import { formatTokens, toLocalDateKey } from '@/utils/formatters';
 import { makeErrorKey, translateErrorByRules } from '@/utils/errorHints';
 import { readNumberStorage, writeStorage } from '@/utils/storage';
+import { parseBlogDraft } from '@/utils/blogDraftParser';
 import { parseDelegationBlocks, parseAgentAdditionBlocks, buildDetailsFromRole } from '../../shared/teamBuilder.mjs';
 
 const props = defineProps({
@@ -484,7 +424,7 @@ const MAX_FONT_SIZE = 20;
 const activeTab = ref('chat');
 const chatFontSize = ref(readNumberStorage(STORAGE_FONT_SIZE_KEY, 13, MIN_FONT_SIZE, MAX_FONT_SIZE));
 const chatScrollRef = ref(null);
-const rawScrollRef = ref(null);
+const rawTabRef = ref(null);
 const isPinnedToBottom = ref(true);
 
 function adjustFontSize(delta) {
@@ -684,28 +624,59 @@ function emitAction(type, payload) {
   emit('action', { type, payload });
 }
 
-const sessionTokenStats = computed(() => {
-  const u = props.panelData.sessionUsage || props.panelData.agent.tokenUsage || null;
-  if (!u || !u.totalTokens) return null;
-  return u;
+function onChildAction(action) {
+  if (action && action.type) {
+    emit('action', action);
+  }
+}
+
+function onWorkflowAction(action) {
+  if (!action || !action.type) return;
+  emit('action', action);
+  if (action.type === 'SEND_PROMPT') {
+    activeTab.value = 'chat';
+    isPinnedToBottom.value = true;
+    scrollToBottom(true);
+  }
+}
+
+const latestBlogDraft = computed(() => {
+  const list = chatMessages.value;
+  const photos = (props.panelData && props.panelData.workflowPhotos) || [];
+  for (let i = list.length - 1; i >= 0; i--) {
+    const msg = list[i];
+    if (!msg || msg.role === 'user' || msg.isError || !msg.content) continue;
+    const parsed = parseBlogDraft(msg.content, photos);
+    if (parsed) return parsed;
+  }
+  return null;
 });
 
-const sessionCacheHitPct = computed(() => {
-  const u = sessionTokenStats.value;
-  if (!u) return 0;
-  const denom = (Number(u.inputTokens) || 0) + (Number(u.cacheReadTokens) || 0);
-  if (denom <= 0) return 0;
-  return Math.round(((Number(u.cacheReadTokens) || 0) / denom) * 100);
-});
+const workflowFormData = computed(() => ({
+  agentId: (props.panelData.agent && props.panelData.agent.id) || '',
+  attachments: props.panelData.workflowPhotos || [],
+  uploadingAttachments: Boolean(props.panelData.uploadingAttachments),
+  isBusy: Boolean(props.panelData.isBusy),
+  latestBlogDraft: latestBlogDraft.value,
+  naverDraftState: props.panelData.naverDraftState || { loading: false, message: '', error: '', needsLogin: false }
+}));
 
-const sessionPeriodLabel = computed(() => {
-  const u = sessionTokenStats.value;
-  const startIso = (u && u.startedAtIso) || props.panelData.agent.startedAtIso || '';
-  const endIso = (u && u.lastActiveIso) || props.panelData.agent.lastActiveIso || '';
-  const durationMs = (u && u.durationMs) || props.panelData.agent.durationMs || 0;
-  if (!startIso && !endIso) return '';
-  return formatPeriodRange(startIso, endIso, durationMs);
-});
+const sessionTokenBarData = computed(() => ({
+  convId: props.panelData.agent && props.panelData.agent.convId,
+  sessionUsage: props.panelData.sessionUsage || null,
+  agentTokenUsage: props.panelData.agent && props.panelData.agent.tokenUsage,
+  startedAtIso: props.panelData.agent && props.panelData.agent.startedAtIso,
+  lastActiveIso: props.panelData.agent && props.panelData.agent.lastActiveIso,
+  durationMs: props.panelData.agent && props.panelData.agent.durationMs
+}));
+
+const rawLogTabData = computed(() => ({
+  fontSize: chatFontSize.value,
+  totalToolCallCount: totalToolCallCount.value,
+  toolHistoryEntries: toolHistoryEntries.value,
+  rawStreamLogs: props.panelData.rawStreamLogs || [],
+  agentLogs: (props.panelData.agent && props.panelData.agent.logs) || []
+}));
 
 function formatClock(iso) {
   if (!iso) return '';
@@ -755,23 +726,6 @@ function renderStreamMarkdown(text) {
 }
 
 const filePreview = computed(() => (props.panelData && props.panelData.filePreview) || { open: false });
-const previewCopied = ref(false);
-
-function closeFilePreview() {
-  previewCopied.value = false;
-  emitAction('CLOSE_FILE_PREVIEW');
-}
-
-async function copyPreviewPath() {
-  if (!filePreview.value.path) return;
-  try {
-    await navigator.clipboard.writeText(filePreview.value.path);
-    previewCopied.value = true;
-    setTimeout(() => {
-      previewCopied.value = false;
-    }, 1200);
-  } catch (_) {}
-}
 
 /**
  * 코드블록 복사 버튼 및 로컬 문서(file://, .md) 링크 클릭 이벤트 위임
@@ -814,7 +768,13 @@ function onScrollContainer() {
 
 function scrollToBottom(force = false) {
   nextTick(() => {
-    const el = activeTab.value === 'chat' ? chatScrollRef.value : rawScrollRef.value;
+    if (activeTab.value === 'raw') {
+      if (rawTabRef.value && typeof rawTabRef.value.scrollToBottom === 'function') {
+        rawTabRef.value.scrollToBottom();
+      }
+      return;
+    }
+    const el = chatScrollRef.value;
     if (!el) return;
     if (force || isPinnedToBottom.value) {
       el.scrollTop = el.scrollHeight;
@@ -920,25 +880,49 @@ watch(
   }
 }
 
-.font-ctrl {
-  display: flex;
+.font-stepper {
+  display: inline-flex;
   align-items: center;
   gap: 3px;
-  margin-right: 4px;
-}
-
-.font-btn {
-  padding: 2px 6px;
-  font-family: $font-mono;
-  font-size: 10.5px;
+  padding: 1px 4px 1px 6px;
+  background-color: $bg-elevated;
+  border: 1px solid $border-strong;
+  border-radius: 3px;
+  margin-right: 2px;
 }
 
 .font-size-val {
-  min-width: 32px;
+  min-width: 28px;
   text-align: center;
   font-family: $font-mono;
   font-size: 10.5px;
   color: $text-secondary;
+}
+
+.font-arrows {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.font-arrow-btn {
+  padding: 0 3px;
+  line-height: 1;
+  height: 10px;
+  background: transparent;
+  border: none;
+  color: $text-secondary;
+  font-size: 7.5px;
+  cursor: pointer;
+
+  &:hover:not(:disabled) {
+    color: $text-primary;
+  }
+
+  &:disabled {
+    opacity: 0.35;
+    cursor: not-allowed;
+  }
 }
 
 .meta-count {
@@ -1050,8 +1034,8 @@ watch(
 
 .user-prompt-box {
   padding: 9px 12px;
-  background-color: #0e141f;
-  border: 1px solid #2e405e;
+  background-color: $bg-user-turn;
+  border: 1px solid $border-user-turn;
   border-left: 3px solid $term-blue;
   border-radius: 0 4px 4px 0;
   font-family: $font-sans;
@@ -1061,55 +1045,24 @@ watch(
   word-break: break-word;
 }
 
-.tool-history-list {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  margin-bottom: 6px;
-}
-
-.tool-history-step {
-  display: flex;
-  flex-direction: column;
-}
-
-.tool-detail-row {
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
-  font-size: 11px;
-  padding: 2px 0;
-}
-
-.tool-name {
-  color: $term-blue;
-  font-weight: 600;
-  flex-shrink: 0;
-}
-
-.tool-target {
-  color: $text-secondary;
-  word-break: break-all;
-}
-
 .answer-box {
   padding: 11px 13px;
-  background-color: #0e1520;
-  border: 1px solid #2b3c56;
+  background-color: $bg-answer;
+  border: 1px solid $border-answer;
   border-left: 3px solid $term-green;
   border-radius: 0 4px 4px 0;
   font-family: $font-sans;
 
   &.is-streaming {
-    border-color: #2f5249;
+    border-color: $border-stream;
     border-left-color: $term-green;
-    background-color: #0d181c;
+    background-color: $bg-stream;
   }
 
   &.is-error {
-    border-color: #5a2c38;
+    border-color: $border-error-box;
     border-left-color: $term-danger;
-    background-color: #170f14;
+    background-color: $bg-error-box;
   }
 }
 
@@ -1121,50 +1074,6 @@ watch(
   margin-bottom: 6px;
   font-family: $font-mono;
   font-size: 11px;
-}
-
-.session-token-bar {
-  padding: 5px 12px;
-  background-color: $bg-surface;
-  border-bottom: 1px solid $border-subtle;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-
-.token-stats-group {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  flex-wrap: wrap;
-  font-size: 11px;
-  color: $text-secondary;
-}
-
-.token-badge {
-  padding: 1px 6px;
-  border-radius: 3px;
-  background-color: rgba(56, 189, 248, 0.14);
-  border: 1px solid rgba(56, 189, 248, 0.35);
-  color: $term-blue;
-  font-weight: 700;
-}
-
-.token-detail-btn {
-  padding: 2px 7px;
-  background-color: $bg-elevated;
-  border: 1px solid $border-strong;
-  border-radius: 3px;
-  color: $text-secondary;
-  font-size: 10.5px;
-  cursor: pointer;
-
-  &:hover {
-    color: $text-primary;
-    background-color: $bg-hover;
-  }
 }
 
 .msg-token-chip {
@@ -1402,29 +1311,6 @@ watch(
   }
 }
 
-.raw-console {
-  line-height: 1.55;
-}
-
-.log-section-head {
-  font-size: 11px;
-  font-weight: 700;
-  color: $term-blue;
-  margin-bottom: 6px;
-
-  &.summary-head {
-    margin-top: 14px;
-    padding-top: 10px;
-    border-top: 1px solid $border-subtle;
-  }
-}
-
-.raw-line {
-  margin-bottom: 3px;
-  word-break: break-all;
-  color: $text-secondary;
-}
-
 .c-muted { color: $text-muted; }
 .c-text { color: $text-secondary; }
 .c-green { color: $term-green; }
@@ -1440,36 +1326,6 @@ watch(
   &:hover {
     text-decoration-style: solid;
   }
-}
-
-.file-preview-meta {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-}
-
-.file-preview-name {
-  font-size: 13px;
-  font-weight: 700;
-  color: $text-primary;
-}
-
-.file-preview-path {
-  font-size: 11px;
-  color: $text-muted;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.file-preview-pre {
-  margin: 0;
-  white-space: pre-wrap;
-  word-break: break-word;
-  font-family: $font-mono;
-  font-size: 12px;
-  color: $text-secondary;
 }
 
 .delegation-cards {

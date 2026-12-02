@@ -9,14 +9,12 @@
     <OfficeHudHeader :hud-info="hudInfo" @action="handleAction" />
 
     <div v-if="store.bridgeOutdated" class="bridge-outdated-banner">
-      구버전 브리지 서버({{ store.bridgeVersion }})가 실행 중이어서 세션 보관·종료·토큰 API가 동작하지 않을 수 있습니다. 실행 중인
-      <code>yarn.cmd dev</code> 또는 <code>yarn.cmd bridge</code>를 종료(Ctrl+C) 후 재시작하세요.
+      구버전 브리지({{ store.bridgeVersion }}) 실행 중 — <code>yarn.cmd dev</code> 또는 <code>yarn.cmd bridge</code> 재시작 필요
     </div>
 
     <main ref="workspaceRef" class="workspace-split">
       <!-- 좌측: 2D 오피스 캔버스 -->
       <div
-        v-show="!canvasCollapsed"
         class="left-pane"
         :style="{ width: `${leftWidthPct}%` }"
       >
@@ -25,7 +23,6 @@
 
       <!-- 좌우 수직 리사이즈 스플리터 -->
       <div
-        v-show="!canvasCollapsed"
         :class="['v-resizer', { 'is-dragging': isDraggingV }]"
         title="좌우 패널 비율 조절"
         @mousedown="startVerticalResize"
@@ -99,9 +96,6 @@
             >
               {{ store.handoverLoading ? '정리 중...' : '세션 정리' }}
             </button>
-            <span :class="['state-badge', `state-${(currentAgent.state || 'IDLE').toLowerCase()}`]">
-              {{ currentAgent.state }}
-            </span>
           </div>
         </header>
 
@@ -122,7 +116,7 @@
 
           <div v-if="!currentAgent.isDynamicWorker" class="session-mapper">
             <select v-model="selectedMapConvId" class="map-select">
-              <option value="">CLI 세션 매핑 선택...</option>
+              <option value="">세션 선택...</option>
               <optgroup
                 v-if="sessionGroups.current.length > 0"
                 :label="`현재 경로 · ${sessionGroups.currentLabel}`"
@@ -226,7 +220,6 @@ const workspaceRef = ref(null);
 const rightPaneRef = ref(null);
 const healthGuideRef = ref(null);
 const showHealthGuide = ref(false);
-const canvasCollapsed = ref(false);
 const isDraggingV = ref(false);
 const isDraggingH = ref(false);
 
@@ -326,9 +319,7 @@ const hudInfo = computed(() => ({
   providerName: (store.providerCapabilities && store.providerCapabilities.name) || 'ANTIGRAVITY',
   accountInfo: store.accountInfo,
   targetWorkspace: store.targetWorkspace,
-  pipelineStats: store.pipelineStats,
   tokenSummary: store.tokenSummary,
-  canvasCollapsed: canvasCollapsed.value,
   activeTeamCount: store.activeAgentIds.length,
   allAgentsCount: store.allAgents.length
 }));
@@ -353,7 +344,11 @@ const chatPanelData = computed(() => ({
   cliCommand: (store.providerCapabilities && store.providerCapabilities.cliCommand) || 'agy',
   errorExplainMode: store.errorExplainMode,
   errorExplanations: store.errorExplanations,
-  filePreview: store.filePreview
+  filePreview: store.filePreview,
+  workflowPhotos: store.workflowPhotosByAgent[currentAgent.value.id] || [],
+  uploadingAttachments: Boolean(store.uploadingAttachmentsByAgent[currentAgent.value.id]),
+  isBusy: Boolean(store.submittingByAgent[currentAgent.value.id] || currentAgent.value.state === 'WORKING'),
+  naverDraftState: store.naverDraftState
 }));
 
 const providerScreenData = computed(() => ({
@@ -378,7 +373,10 @@ const handoverModalData = computed(() => ({
 const consoleData = computed(() => ({
   agent: currentAgent.value,
   agents: store.officeAgents.filter(a => !a.isDynamicWorker),
+  skills: store.skills,
   pendingPromptDraft: store.pendingPromptDraft,
+  attachments: store.attachmentsByAgent[currentAgent.value.id] || [],
+  uploadingAttachments: Boolean(store.uploadingAttachmentsByAgent[currentAgent.value.id]),
   models: store.models,
   capabilities: store.providerCapabilities,
   promptPrefs: store.promptPrefs,
@@ -414,9 +412,11 @@ const tokenModalData = computed(() => ({
 const sessionModalData = computed(() => ({
   providerId: store.activeProvider,
   providerLabel: (store.providerCapabilities && store.providerCapabilities.label) || 'CLI',
+  targetWorkspace: store.targetWorkspace,
   sessions: store.sessions,
   activeAgents: Object.values(store.agents || {}),
   manualMapping: store.manualMapping,
+  sessionPreview: store.sessionPreview,
   error: store.lastError
 }));
 
@@ -427,10 +427,6 @@ const sessionModalData = computed(() => ({
  */
 function handleAction(action) {
   if (!action || !action.type) return;
-  if (action.type === 'TOGGLE_CANVAS') {
-    canvasCollapsed.value = !canvasCollapsed.value;
-    return;
-  }
   store.dispatchAction(action);
 }
 
@@ -924,15 +920,17 @@ body,
 .session-mapper {
   display: flex;
   align-items: center;
+  justify-content: flex-end;
   gap: 6px;
-  flex: 1;
-  min-width: 0;
-  max-width: 440px;
+  margin-left: auto;
+  flex: 0 1 420px;
+  min-width: 220px;
 }
 
 .map-select {
-  width: 100%;
-  max-width: 360px;
+  flex: 1;
+  min-width: 0;
+  max-width: 340px;
   height: 28px;
   background-color: $bg-input;
   border: 1px solid $border-subtle;
@@ -945,6 +943,7 @@ body,
 }
 
 .map-btn {
+  flex-shrink: 0;
   padding: 4px 9px;
   background-color: $bg-elevated;
   border: 1px solid $border-strong;

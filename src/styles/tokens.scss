@@ -34,5 +34,15 @@ $term-yellow: #fbbf24;
 $term-warn: #d97706;
 $term-danger: #fb7185;
 
+// 대화/스트림/오류 블록 전용 표면 토큰
+$bg-user-turn: #0e141f;
+$border-user-turn: #2e405e;
+$bg-answer: #0e1520;
+$border-answer: #2b3c56;
+$bg-stream: #0d181c;
+$border-stream: #2f5249;
+$bg-error-box: #170f14;
+$border-error-box: #5a2c38;
+
 $font-sans: 'Pretendard', 'Noto Sans KR', 'Segoe UI', -apple-system, BlinkMacSystemFont, sans-serif;
 $font-mono: 'JetBrains Mono', 'Cascadia Code', 'D2Coding', 'Consolas', monospace;
