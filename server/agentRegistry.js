@@ -780,7 +780,93 @@ function resolveWorkspaceAgentsSync(configFile, targetWorkspace, opts = {}) {
     }
   }
 
-  const allAgents = Array.from(mergedMap.values());
+/**
+ * 서재 영역의 실제 디스크 규칙 파일 및 인수인계서 존재 여부를 조회해 메타 보강
+ * @author Jangsung
+ * @param {Object} agent
+ * @param {String} resolvedWs
+ * @param {String} fallbackRulesDir
+ * @return {Object}
+ */
+function enrichShelfFiles(agent, resolvedWs, fallbackRulesDir) {
+  if (!agent || typeof agent !== 'object') return agent;
+  const baseWs = agent.workspacePath ? path.resolve(agent.workspacePath) : resolvedWs;
+  const toRelPosix = absPath => {
+    try {
+      const rel = path.relative(baseWs, absPath).replace(/\\/g, '/');
+      if (rel && !rel.startsWith('..') && !path.isAbsolute(rel)) return rel;
+    } catch (_) {}
+    return absPath.replace(/\\/g, '/');
+  };
+
+  let rulePath = '';
+  let absRuleFile = '';
+  const rawDomain = typeof agent.domainPath === 'string' ? agent.domainPath.trim() : '';
+  if (rawDomain && !rawDomain.includes('(')) {
+    const candidateRule = path.isAbsolute(rawDomain)
+      ? rawDomain
+      : (rawDomain.includes('/') || rawDomain.includes('\\')
+          ? path.join(resolvedWs, rawDomain)
+          : path.join(baseWs, rawDomain));
+    const altCandidateRule = path.isAbsolute(rawDomain) ? '' : path.join(baseWs, rawDomain);
+    if (fs.existsSync(candidateRule) && fs.statSync(candidateRule).isFile()) {
+      absRuleFile = candidateRule;
+      rulePath = toRelPosix(candidateRule);
+    } else if (altCandidateRule && fs.existsSync(altCandidateRule) && fs.statSync(altCandidateRule).isFile()) {
+      absRuleFile = altCandidateRule;
+      rulePath = toRelPosix(altCandidateRule);
+    }
+  }
+
+  const handoverCandidates = [];
+  if (absRuleFile) {
+    const ruleParent = path.dirname(absRuleFile);
+    handoverCandidates.push(path.join(ruleParent, 'HANDOVER.md'));
+    handoverCandidates.push(path.join(ruleParent, 'HANDOVER.draft.md'));
+  }
+  const safeId = isValidAgentId(agent.id) ? agent.id : '';
+  const safeRulesDir = sanitizeRulesDir(agent.rulesDir || fallbackRulesDir);
+  if (safeId) {
+    handoverCandidates.push(path.join(baseWs, safeRulesDir, safeId, 'HANDOVER.md'));
+    handoverCandidates.push(path.join(baseWs, safeRulesDir, safeId, 'HANDOVER.draft.md'));
+    handoverCandidates.push(path.join(baseWs, 'handovers', safeId, 'HANDOVER.md'));
+    handoverCandidates.push(path.join(baseWs, 'handovers', safeId, 'HANDOVER.draft.md'));
+  }
+  const isRootLevelRule = Boolean(
+    absRuleFile && normalizeWorkspaceKey(path.dirname(absRuleFile)) === normalizeWorkspaceKey(baseWs)
+  );
+  if (isRootLevelRule) {
+    handoverCandidates.push(path.join(baseWs, 'HANDOVER.md'));
+    handoverCandidates.push(path.join(baseWs, 'HANDOVER.draft.md'));
+  }
+
+  let handoverPath = '';
+  const seen = new Set();
+  for (let i = 0; i < handoverCandidates.length; i++) {
+    const cand = path.resolve(handoverCandidates[i]);
+    const key = normalizeWorkspaceKey(cand);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    try {
+      if (fs.existsSync(cand) && fs.statSync(cand).isFile()) {
+        handoverPath = toRelPosix(cand);
+        break;
+      }
+    } catch (_) {}
+  }
+
+  return {
+    ...agent,
+    rulePath,
+    handoverPath,
+    hasRule: Boolean(rulePath),
+    hasHandover: Boolean(handoverPath)
+  };
+}
+
+  const allAgents = Array.from(mergedMap.values()).map(item =>
+    enrichShelfFiles(item, resolvedWs, rulesDir)
+  );
   let activeAgentIds = profile.activeAgentIds;
 
   // 아직 팀 구성이 저장되지 않은 신규/초기 프로젝트는 workspace에 존재하는 에이전트를 기본 편성
@@ -1041,8 +1127,12 @@ async function createWorkspaceAgent(configFile, targetWorkspace, payload, opts =
       fs.writeFileSync(absRulePath, ruleBody, 'utf8');
     }
   } else {
-    // 단일 프로젝트 내부 규칙 에이전트 추가
-    if (!isSingle) {
+    // 단일 프로젝트 내부 규칙 에이전트 추가 (또는 책상 추가 팝오버의 다중 프로젝트 상시 에이전트)
+    const allowStandaloneCustom = payload.allowStandaloneCustom === true;
+    if (!id && allowStandaloneCustom) {
+      id = `desk_${Date.now().toString(36)}`;
+    }
+    if (!isSingle && !allowStandaloneCustom) {
       throw new Error('다중 프로젝트 상위 폴더에서는 연결할 프로젝트 폴더를 선택하거나 경로를 입력하세요.');
     }
     if (!isValidAgentId(id)) {
@@ -1051,7 +1141,10 @@ async function createWorkspaceAgent(configFile, targetWorkspace, payload, opts =
     if (!role) role = '전담 실무 에이전트';
 
     const rulesDir = rulesDirToSave || DEFAULT_RULES_DIR;
-    if (!ruleFormat) {
+    if (!isSingle) {
+      ruleFormat = 'none';
+      relRulePath = '';
+    } else if (!ruleFormat) {
       if (payload.createRuleFile === false) {
         ruleFormat = 'none';
       } else {
@@ -1066,7 +1159,7 @@ async function createWorkspaceAgent(configFile, targetWorkspace, payload, opts =
     } else if (ruleFormat === 'md') {
       absRulePath = path.join(resolvedWs, rulesDir, `${id}.md`);
       relRulePath = `${rulesDir}/${id}.md`;
-    } else {
+    } else if (isSingle) {
       ruleFormat = 'none';
       relRulePath = `${rulesDir}/${id}.md`;
     }
@@ -1106,7 +1199,7 @@ async function createWorkspaceAgent(configFile, targetWorkspace, payload, opts =
     customAgents: nextCustom
   });
 
-  if (!rawProjectPath) {
+  if (!rawProjectPath && isSingle) {
     syncAgentToRootAgentsMd(resolvedWs, {
       id,
       name: displayName,
@@ -1353,12 +1446,14 @@ function exportTeamConfig(configFile, targetWorkspace, opts = {}) {
  */
 function scanWorkspaceSkills(targetWorkspace, extraSkillDirs = []) {
   const candidateRoots = [];
+  const workspaceRootSet = new Set();
   if (targetWorkspace && typeof targetWorkspace === 'string') {
     const resolvedWs = path.resolve(targetWorkspace);
-    candidateRoots.push(
-      path.join(resolvedWs, '.agents', 'skills'),
-      path.join(resolvedWs, '.gemini', 'skills')
-    );
+    const wsAgentsDir = path.join(resolvedWs, '.agents', 'skills');
+    const wsGeminiDir = path.join(resolvedWs, '.gemini', 'skills');
+    candidateRoots.push(wsAgentsDir, wsGeminiDir);
+    workspaceRootSet.add(wsAgentsDir);
+    workspaceRootSet.add(wsGeminiDir);
   }
   if (Array.isArray(extraSkillDirs)) {
     for (const dir of extraSkillDirs) {
@@ -1372,6 +1467,7 @@ function scanWorkspaceSkills(targetWorkspace, extraSkillDirs = []) {
 
   for (const rootDir of candidateRoots) {
     if (!fs.existsSync(rootDir)) continue;
+    const isWorkspaceRoot = workspaceRootSet.has(rootDir);
     let entries = [];
     try {
       entries = fs.readdirSync(rootDir, { withFileTypes: true });
@@ -1396,7 +1492,8 @@ function scanWorkspaceSkills(targetWorkspace, extraSkillDirs = []) {
         result.push({
           name,
           trigger: `<${name}>`,
-          description: desc.slice(0, 140)
+          description: desc.slice(0, 140),
+          inWorkspace: isWorkspaceRoot
         });
       } catch (_) {}
     }

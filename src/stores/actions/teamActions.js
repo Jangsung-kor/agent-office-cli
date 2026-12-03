@@ -12,6 +12,7 @@ export async function handleTeamAction(type, payload, ctx) {
     presetApplying,
     rosterLoading,
     lastError,
+    activeAgentIds,
     applyRosterPayload,
     dispatchAction
   } = ctx;
@@ -119,6 +120,7 @@ export async function handleTeamAction(type, payload, ctx) {
     }
     case 'CREATE_AGENT': {
       rosterLoading.value = true;
+      const beforeIds = new Set(Array.isArray(activeAgentIds && activeAgentIds.value) ? activeAgentIds.value : []);
       try {
         const res = await fetch('/api/agents/create', {
           method: 'POST',
@@ -131,6 +133,15 @@ export async function handleTeamAction(type, payload, ctx) {
         } else {
           lastError.value = '';
           applyRosterPayload(data);
+          if (payload && payload.selectAfterCreate) {
+            const afterIds = Array.isArray(data.activeAgentIds) ? data.activeAgentIds : [];
+            const createdId = (payload.id && afterIds.includes(payload.id) && payload.id)
+              || afterIds.find(x => !beforeIds.has(x))
+              || afterIds[afterIds.length - 1];
+            if (createdId) {
+              await dispatchAction({ type: 'SELECT_AGENT', payload: { agentId: createdId } });
+            }
+          }
         }
       } finally {
         rosterLoading.value = false;

@@ -3,20 +3,32 @@
  * 미리보기 카드 및 네이버 블로그 임시저장용 구조화 데이터로 파싱
  */
 
-const PHOTO_MARKER_RE = /^\[사진\s*:\s*([^\]]+)\]$/;
+const PHOTO_MARKER_RE = /^\[사진(?:\s*\d+)?\s*:\s*([^\]]+)\]$/;
 
-function extractSection(text, headingName) {
+function extractSection(text, headingAliases) {
   const lines = String(text || '').split(/\r?\n/);
-  const target = String(headingName || '').trim();
+  const aliases = (Array.isArray(headingAliases) ? headingAliases : [headingAliases])
+    .map(h => String(h || '').trim());
   const collected = [];
   let inSection = false;
 
   for (let i = 0; i < lines.length; i++) {
-    const headingMatch = lines[i].match(/^#{2,3}\s+(.+?)\s*$/);
-    if (headingMatch) {
-      if (inSection) break;
-      if (headingMatch[1].trim() === target) {
+    const trimmed = lines[i].trim();
+    const mdMatch = trimmed.match(/^#{2,3}\s+(.+?)\s*$/);
+    const boldMatch = !mdMatch ? trimmed.match(/^\*\*(.+?)\*\*$/) : null;
+    const rawHeading = mdMatch ? mdMatch[1] : (boldMatch ? boldMatch[1] : '');
+    if (rawHeading) {
+      const cleanHeading = rawHeading.replace(/\s*\([^)]*\)\s*$/, '').trim();
+      const isKnownSection = ['제목', '가이드 체크', '가이드라인 검증 결과', '본문', '네이버 블로그 초안'].includes(cleanHeading);
+      if (inSection && (mdMatch || isKnownSection)) {
+        break;
+      }
+      if (aliases.includes(cleanHeading)) {
         inSection = true;
+        continue;
+      }
+      if (inSection) {
+        collected.push(lines[i]);
       }
       continue;
     }
@@ -24,7 +36,7 @@ function extractSection(text, headingName) {
       collected.push(lines[i]);
     }
   }
-  return collected.join('\n').trim();
+  return collected.join('\n').replace(/^\s*---\s*$/gm, '').trim();
 }
 
 function findMatchingAttachment(fileName, attachments) {
@@ -49,9 +61,9 @@ export function parseBlogDraft(markdownText, attachments = []) {
   const raw = String(markdownText || '').trim();
   if (!raw) return null;
 
-  const titleSection = extractSection(raw, '제목');
-  const checkSection = extractSection(raw, '가이드 체크');
-  const bodySection = extractSection(raw, '본문');
+  const titleSection = extractSection(raw, ['제목']);
+  const checkSection = extractSection(raw, ['가이드 체크', '가이드라인 검증 결과']);
+  const bodySection = extractSection(raw, ['본문']);
 
   if (!bodySection && !titleSection) return null;
 
@@ -81,7 +93,9 @@ export function parseBlogDraft(markdownText, attachments = []) {
     const photoMatch = trimmed.match(PHOTO_MARKER_RE);
     if (photoMatch) {
       flushText();
-      const fileName = photoMatch[1].trim();
+      const rawMarker = photoMatch[1].trim();
+      const mdLinkMatch = rawMarker.match(/^\[([^\]]+)\]\([^)]+\)$/);
+      const fileName = (mdLinkMatch ? mdLinkMatch[1] : rawMarker).trim();
       const matched = findMatchingAttachment(fileName, attachments);
       blocks.push({
         type: 'photo',
@@ -121,7 +135,7 @@ export function buildBlogRevisionPrompt(feedback) {
   if (!clean) return '';
   return [
     '<naver-experience-blog> 직전에 작성한 체험단 블로그 초안을 아래 수정 요청에 맞춰 다시 작성해줘.',
-    '기존 출력 형식(### 제목 / ### 가이드 체크 / ### 본문 / [사진: 파일명])은 그대로 유지해줘.',
+    '확인 질문이나 계획 단계 없이, 기존 출력 형식(### 제목 / ### 가이드 체크 / ### 본문 / [사진: 파일명]) 그대로 수정된 초안 전문만 바로 출력해줘.',
     '',
     `[수정 요청] ${clean}`
   ].join('\n');

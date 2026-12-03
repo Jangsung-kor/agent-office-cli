@@ -1,7 +1,7 @@
 # agent-office-cli 작업 인수인계서 (HANDOVER)
 
-- **최종 갱신일**: 2026-12-02
-- **최신 반영**: 모델 C(고정 비서석 + 동적 병렬 업무 책상) · 네이버 Chrome 순차 Lock · HTML `no-cache` 정적 서빙 (`08df3f6` 이후 반영)
+- **최종 갱신일**: 2026-12-03
+- **최신 반영**: 서재 - 책상 - 세션 아키텍처 전환 · 단일 대표 이름 원칙 · `.md` 공용 스타일 · 작업 폼/세션 UX 정비
 - **프로젝트**: `agent-office-cli` (Vue 3 + Vite 4 + Node.js HTTP/SSE Bridge)
 - **관련 문서**: [AGENTS.md](./AGENTS.md) · [SPEC.md](./SPEC.md) · [GUIDE.md](./GUIDE.md) · [docs/roadmap/README.md](./docs/roadmap/README.md)
 
@@ -21,6 +21,19 @@
 ---
 
 ## 2. 최근 구현 및 해결 이력
+
+### 2026-12-03: 서재 - 책상 - 세션 아키텍처 전환 · 단일 대표 이름 · UX 정비
+- **서재(영속 지식) - 책상(공유 작업대) - 세션(실행 작업자) 3계층 전환**:
+  - [server/agentRegistry.js](./server/agentRegistry.js): 기존 CLI 표준 경로(`.agents/rules/`, `Rules/Personal/`, 루트 `AGENTS.md`)를 그대로 서재로 취급하며, 각 서재 영역의 `rulePath`·`handoverPath`·`hasRule`·`hasHandover` 자동 탐색 추가.
+  - [server/taskDeskStore.js](./server/taskDeskStore.js), [server/routes/taskDeskRoutes.js](./server/routes/taskDeskRoutes.js): 기본 공유 책상 1개 보장(`ensureDefaultTaskDesk`), 서재 배치(`POST /api/tasks/bind-shelf`), 첫 턴 자동 주입 토글(`POST /api/tasks/auto-inject`), 마지막 책상 치우기 시 빈 `책상 1` 초기화 구현.
+  - [server/bridge.js](./server/bridge.js): `buildSnapshot()`을 공유 책상 중심으로 단순화하고, 새 세션 첫 턴(`!targetConvId`) 시 배치된 서재 영역의 `rulePath`·`handoverPath`를 `execPrompt`에 자동 주입하도록 연결.
+  - [OfficeHudHeader.vue](./src/components/OfficeHudHeader.vue), [TeamRosterModal.vue](./src/components/TeamRosterModal.vue): 우측 상단 `서재` 버튼 및 서재 모달 전환(규칙·인수인계서 미리보기, `현재 책상에 배치`/`새 책상에 배치`, `+ 새 영역 만들기`, `자동 인식 기준 ?` 도움말).
+  - [PromptConsole.vue](./src/components/PromptConsole.vue), [HandoverModal.vue](./src/components/HandoverModal.vue): 새 세션 첫 턴 `서재 자동 참조` 배지 추가, 구형 `agent-guide-bar`/`route-recommend-bar` 제거, `인수인계`+`치우기`를 `책상 치우기`(`인수인계서 생성`/`세션 보관`)로 통합.
+- **단일 대표 이름 원칙 및 주요 UX·버그 수정**:
+  - [server/bridge.js](./server/bridge.js), [src/App.vue](./src/App.vue), [OfficeCanvas.vue](./src/components/OfficeCanvas.vue): `서재 영역 이름 > 세션 이름(alias/첫 질문 요약) > 책상 N` 단일 대표 이름으로 캔버스·상단 탭·타이틀·드롭다운 통일, 세션 드롭다운 내부 ID(`task_mx...`) 제거, `+ 책상 추가` 1클릭 단순화 및 빈 책상 클릭/명판 지원.
+  - [src/styles/markdown.scss](./src/styles/markdown.scss), [src/main.js](./src/main.js), [AgentChatPanel.vue](./src/components/AgentChatPanel.vue): `.markdown-body` 전역 공용화로 `.md` 미리보기 모달 스타일 깨짐 해결 및 대화창/실행로그/작업 폼 `전체보기`/`축소` 토글 추가.
+  - [AgentWorkflowFormTab.vue](./src/components/AgentWorkflowFormTab.vue), [server/routes/utilityRoutes.js](./server/routes/utilityRoutes.js), [blogDraftParser.js](./src/utils/blogDraftParser.js), [workflowPromptBuilder.js](./src/utils/workflowPromptBuilder.js), [officeStore.js](./src/stores/officeStore.js): 작업 폴더 수동 스킬 설치(`POST /api/skills/install`), 미리보기 카드 파서 완화, `preferDirectExecution`, Pinia HMR(`acceptHMRUpdate`) 적용.
+  - [SessionManagerModal.vue](./src/components/SessionManagerModal.vue): 삭제 확인 바 `position: sticky` 고정으로 스크롤 시 삭제 무반응 수정 및 구형 할당/미할당 셀렉트 박스 제거.
 
 ### 2026-12-02: 모델 C(고정 비서석 + 동적 병렬 업무 책상) · 네이버 Chrome Lock
 - **백엔드 동적 업무 책상 & 스냅샷 통합**:
@@ -84,5 +97,5 @@
 
 ## 4. 결정 완료 사항 및 후속 과제
 
-- **제품 구조 확정**: 고정 비서석 + 동적 병렬 업무 책상(**모델 C**) 및 `[네이버 임시저장]` 브리지 서버 FIFO 순차 Lock 적용 완료.
+- **제품 구조 확정**: **서재(CLI 표준 규칙·인수인계서 영속 보관) - 책상(기본 1개 공유 좌석 + 1클릭 증설) - 세션(실행 작업자)** 3계층 구조, 단일 대표 이름 원칙, `[네이버 임시저장]` 브리지 서버 FIFO 순차 Lock 적용 완료.
 - **참고 (기존 테스트 정합성)**: `08df3f6`의 모달 분리(`AgentFilePreviewModal.vue`) 이후 기존 [tests/verify.js](./tests/verify.js) 72행이 `AgentChatPanel.vue` 내 `<BaseModal>` 직접 포함 여부를 검사해 실패하므로, 필요 시 테스트 타깃을 분리된 모달 컴포넌트로 맞추는 정리가 필요합니다.

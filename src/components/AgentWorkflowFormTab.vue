@@ -20,6 +20,25 @@
       </label>
     </div>
 
+    <div class="wf-skill-bar">
+      <span v-if="isSkillInstalledInWorkspace" class="wf-skill-ok mono">
+        스킬 &lt;{{ selectedTemplate }}&gt; 설치됨
+      </span>
+      <template v-else>
+        <span class="wf-skill-warn">
+          현재 작업 폴더에 &lt;{{ selectedTemplate }}&gt; 스킬 미설치
+        </span>
+        <button
+          type="button"
+          class="wf-btn-sub"
+          :disabled="formData.isBusy"
+          @click="installTemplateSkill"
+        >
+          현재 폴더에 설치
+        </button>
+      </template>
+    </div>
+
     <div class="wf-field">
       <label class="wf-field-label" for="wf-guideline">가이드라인</label>
       <textarea
@@ -200,6 +219,19 @@ const attachments = computed(() =>
   Array.isArray(props.formData && props.formData.attachments) ? props.formData.attachments : []
 );
 
+const isSkillInstalledInWorkspace = computed(() => {
+  const list = Array.isArray(props.formData && props.formData.skills) ? props.formData.skills : [];
+  const found = list.find(s => s && s.name === selectedTemplate.value);
+  return Boolean(found && found.inWorkspace);
+});
+
+function installTemplateSkill() {
+  emit('action', {
+    type: 'INSTALL_WORKSPACE_SKILL',
+    payload: { skillName: selectedTemplate.value }
+  });
+}
+
 const canSubmit = computed(() =>
   !props.formData.isBusy &&
   !props.formData.uploadingAttachments &&
@@ -285,6 +317,7 @@ function submitWorkflow() {
     type: 'SEND_PROMPT',
     payload: {
       agentId: props.formData.agentId,
+      preferDirectExecution: true,
       prompt
     }
   });
@@ -309,6 +342,26 @@ function submitWorkflow() {
   align-items: center;
   gap: 12px;
   flex-wrap: wrap;
+}
+
+.wf-skill-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  background-color: $bg-surface;
+  border: 1px solid $border-subtle;
+  border-radius: 4px;
+  font-size: 11.5px;
+}
+
+.wf-skill-ok {
+  color: $term-green;
+}
+
+.wf-skill-warn {
+  color: $term-yellow;
 }
 
 .wf-select-group {

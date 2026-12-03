@@ -1,4 +1,4 @@
-import { defineStore } from 'pinia';
+import { defineStore, acceptHMRUpdate } from 'pinia';
 import { ref, computed } from 'vue';
 import { assignAgentSeats, resolveDynamicWorkers, isLoungeState } from '@/constants/officeLayout';
 import { makeErrorKey, translateErrorByRules } from '@/utils/errorHints';
@@ -589,6 +589,7 @@ export const useOfficeStore = defineStore('office', () => {
         presetApplying,
         rosterLoading,
         lastError,
+        activeAgentIds,
         applyRosterPayload,
         dispatchAction
       })) {
@@ -622,6 +623,9 @@ export const useOfficeStore = defineStore('office', () => {
         submittingByAgent,
         naverDraftStateByAgent,
         officeAgents,
+        promptPrefs,
+        activeSessionMessages,
+        activeSessionUsage,
         lastError,
         dispatchAction
       })) {
@@ -897,6 +901,11 @@ export const useOfficeStore = defineStore('office', () => {
         activeModal.value = null;
         break;
       }
+      case 'OPEN_DESK_CLEANUP': {
+        handoverResult.value = null;
+        activeModal.value = 'handover';
+        break;
+      }
       case 'GENERATE_HANDOVER': {
         const targetAgent = (payload && payload.agentId) || selectedAgentId.value;
         const convId = (payload && payload.convId) || (selectedAgent.value && selectedAgent.value.convId);
@@ -1011,7 +1020,25 @@ export const useOfficeStore = defineStore('office', () => {
         break;
       }
       case 'SEND_PROMPT': {
-        const reqBody = payload || {};
+        const rawReq = payload || {};
+        const caps = providerCapabilities.value || {};
+        const prefs = promptPrefs.value || {};
+        const effectiveCreateNew = rawReq.createNew !== undefined
+          ? Boolean(rawReq.createNew)
+          : Boolean(prefs.createNewSession);
+        let resolvedMode = rawReq.mode || prefs.mode || caps.defaultMode;
+        if (rawReq.preferDirectExecution && Array.isArray(caps.modes)) {
+          const directMode = caps.modes.find(m => m && m.id === 'accept-edits');
+          if (directMode) resolvedMode = directMode.id;
+        }
+        const reqBody = {
+          ...rawReq,
+          modelId: rawReq.modelId || prefs.modelId || caps.defaultModelId,
+          effort: rawReq.effort || prefs.effort || caps.defaultEffort,
+          mode: resolvedMode,
+          createNew: effectiveCreateNew,
+          convId: effectiveCreateNew ? '' : (rawReq.convId || '')
+        };
         const targetAgentId = reqBody.agentId || selectedAgentId.value;
         const cmdEcho = buildCliCommandEcho(reqBody);
         appendRawStreamLog(targetAgentId, `❯ ${cmdEcho}`);
@@ -1042,8 +1069,13 @@ export const useOfficeStore = defineStore('office', () => {
             const next = { ...streamingResponseByAgent.value };
             delete next[targetAgentId];
             streamingResponseByAgent.value = next;
-          } else if (Array.isArray(reqBody.attachments) && reqBody.attachments.length > 0) {
-            attachmentsByAgent.value = { ...attachmentsByAgent.value, [targetAgentId]: [] };
+          } else {
+            if (effectiveCreateNew && promptPrefs.value && promptPrefs.value.createNewSession) {
+              promptPrefs.value = { ...promptPrefs.value, createNewSession: false };
+            }
+            if (Array.isArray(reqBody.attachments) && reqBody.attachments.length > 0) {
+              attachmentsByAgent.value = { ...attachmentsByAgent.value, [targetAgentId]: [] };
+            }
           }
         } catch (e) {
           lastError.value = e.message || '프롬프트 실행 중 오류 발생';
@@ -1146,3 +1178,7 @@ export const useOfficeStore = defineStore('office', () => {
     dispatchAction
   };
 });
+
+if (import.meta.hot) {
+  import.meta.hot.accept(acceptHMRUpdate(useOfficeStore, import.meta.hot));
+}

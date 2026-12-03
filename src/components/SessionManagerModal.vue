@@ -132,7 +132,7 @@
             </div>
 
             <div class="df-field">
-              <span class="df-label">토큰 사용량 (totalTokens)</span>
+              <span class="df-label">토큰 사용량</span>
               <div class="df-range">
                 <input
                   v-model="detailFilters.minTokens"
@@ -163,8 +163,13 @@
           </div>
         </div>
 
+        <!-- 오류 메시지 표시 -->
+        <div v-if="sessionData.error" class="modal-error-banner">
+          {{ sessionData.error }}
+        </div>
+
         <!-- 영구 삭제 2단계 인라인 확인 바 -->
-        <div v-if="pendingDeleteIds.length > 0" class="confirm-bar">
+        <div v-if="pendingDeleteIds.length > 0" ref="confirmBarRef" class="confirm-bar">
           <span>
             선택한 <strong>{{ pendingDeleteIds.length }}개</strong> 세션을 디스크에서 영구 삭제할까요? (복구 불가)
           </span>
@@ -205,7 +210,8 @@
                 <span v-if="s.isWorking" :class="['origin-pill', s.isManagedRunning ? 'is-managed' : 'is-external']">
                   {{ s.isManagedRunning ? `웹 실행 (PID ${s.pid || '-'})` : '외부 활성' }}
                 </span>
-                <span v-if="s.archived" class="origin-pill is-archived-pill">정리됨(보관)</span>
+                <span v-if="s.taskDeskId" class="origin-pill is-task-desk-pill">업무 책상: {{ s.taskDeskTitle }}</span>
+                <span v-if="s.archived" class="origin-pill is-archived-pill">보관됨</span>
 
                 <template v-if="editingAliasId === s.convId">
                   <input
@@ -256,23 +262,6 @@
               >
                 세션 종료
               </button>
-
-              <!-- 에이전트 매핑 연결/해제 -->
-              <div class="assign-wrap">
-                <select
-                  class="assign-select mono"
-                  :value="assignDraftByConv[s.convId] !== undefined ? assignDraftByConv[s.convId] : (s.role || '')"
-                  @change="assignDraftByConv[s.convId] = $event.target.value"
-                >
-                  <option value="">미할당</option>
-                  <option v-for="ag in agentOptions" :key="ag.id" :value="ag.id">
-                    {{ ag.id }}
-                  </option>
-                </select>
-                <button type="button" class="btn btn-xs" @click="applyMapping(s)">
-                  {{ getTargetAgent(s) ? '연결' : '해제' }}
-                </button>
-              </div>
 
               <button
                 type="button"
@@ -369,7 +358,7 @@
 </template>
 
 <script setup>
-import { ref, reactive, computed, watch } from 'vue';
+import { ref, reactive, computed, watch, nextTick } from 'vue';
 import BaseModal from '@/components/BaseModal.vue';
 
 const props = defineProps({
@@ -397,9 +386,9 @@ const detailFilters = reactive({
 });
 const selectedIds = ref([]);
 const pendingDeleteIds = ref([]);
+const confirmBarRef = ref(null);
 const editingAliasId = ref('');
 const aliasDraft = ref('');
-const assignDraftByConv = reactive({});
 
 watch(
   () => props.visible,
@@ -415,20 +404,16 @@ const allSessions = computed(() =>
   Array.isArray(props.sessionData.sessions) ? props.sessionData.sessions : []
 );
 
-const agentOptions = computed(() =>
-  Array.isArray(props.sessionData.activeAgents) ? props.sessionData.activeAgents : []
-);
-
 const workingCount = computed(() => allSessions.value.filter(s => s.isWorking).length);
 const activeCount = computed(() => allSessions.value.filter(s => !s.archived).length);
 const archivedCount = computed(() => allSessions.value.filter(s => s.archived).length);
-const unassignedCount = computed(() => allSessions.value.filter(s => !s.archived && !s.role).length);
+const unassignedCount = computed(() => allSessions.value.filter(s => !s.archived && !s.role && !s.taskDeskId).length);
 
 const filterTabs = computed(() => [
   { id: 'active', label: '활성 세션', count: activeCount.value },
   { id: 'working', label: '작업 중', count: workingCount.value },
   { id: 'unassigned', label: '미할당', count: unassignedCount.value },
-  { id: 'archived', label: '정리됨(보관)', count: archivedCount.value },
+  { id: 'archived', label: '보관됨', count: archivedCount.value },
   { id: 'all', label: '전체', count: allSessions.value.length }
 ]);
 
@@ -481,7 +466,7 @@ const filteredSessions = computed(() => {
   return allSessions.value.filter(s => {
     if (activeFilter.value === 'active' && s.archived) return false;
     if (activeFilter.value === 'working' && !s.isWorking) return false;
-    if (activeFilter.value === 'unassigned' && (s.archived || s.role)) return false;
+    if (activeFilter.value === 'unassigned' && (s.archived || s.role || s.taskDeskId)) return false;
     if (activeFilter.value === 'archived' && !s.archived) return false;
 
     if (selectedWsFilter.value === '__current__') {
@@ -612,28 +597,14 @@ function terminateSession(s) {
   });
 }
 
-function getTargetAgent(s) {
-  return assignDraftByConv[s.convId] !== undefined ? assignDraftByConv[s.convId] : (s.role || '');
-}
-
-function applyMapping(s) {
-  const targetAgent = getTargetAgent(s);
-  if (targetAgent) {
-    emit('action', {
-      type: 'UPDATE_MAPPING',
-      payload: { agentId: targetAgent, convId: s.convId }
-    });
-  } else if (s.role) {
-    emit('action', {
-      type: 'UPDATE_MAPPING',
-      payload: { agentId: s.role, convId: null }
-    });
-  }
-}
-
 function requestDelete(ids) {
   if (!Array.isArray(ids) || ids.length === 0) return;
   pendingDeleteIds.value = [...ids];
+  nextTick(() => {
+    if (confirmBarRef.value && typeof confirmBarRef.value.scrollIntoView === 'function') {
+      confirmBarRef.value.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    }
+  });
 }
 
 function confirmDelete() {
@@ -641,6 +612,9 @@ function confirmDelete() {
   const targets = [...pendingDeleteIds.value];
   pendingDeleteIds.value = [];
   selectedIds.value = selectedIds.value.filter(id => !targets.includes(id));
+  if (previewData.value.convId && targets.includes(previewData.value.convId)) {
+    closePreview();
+  }
   emit('action', {
     type: 'DELETE_SESSIONS',
     payload: { convIds: targets }
@@ -761,13 +735,25 @@ function closeModal() {
   cursor: pointer;
 }
 
+.modal-error-banner {
+  padding: 7px 11px;
+  background-color: $bg-error-box;
+  border: 1px solid $border-error-box;
+  border-radius: 4px;
+  color: $term-danger;
+  font-size: 12px;
+}
+
 .confirm-bar {
+  position: sticky;
+  top: 0;
+  z-index: 20;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
   padding: 8px 12px;
-  background-color: rgba(225, 29, 72, 0.14);
+  background-color: $bg-error-box;
   border: 1px solid $state-danger;
   border-radius: 4px;
   color: $term-danger;
@@ -988,6 +974,11 @@ function closeModal() {
     color: $term-yellow;
     background-color: rgba(217, 119, 6, 0.14);
   }
+  &.is-task-desk-pill {
+    color: $text-primary;
+    background-color: $navy-accent;
+    border: 1px solid $navy-border;
+  }
   &.is-archived-pill {
     color: $text-secondary;
     background-color: rgba(100, 116, 139, 0.18);
@@ -1042,23 +1033,6 @@ function closeModal() {
   gap: 6px;
   flex-shrink: 0;
   flex-wrap: wrap;
-}
-
-.assign-wrap {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-}
-
-.assign-select {
-  height: 24px;
-  max-width: 124px;
-  background-color: $bg-input;
-  border: 1px solid $border-subtle;
-  border-radius: 3px;
-  color: $text-secondary;
-  font-size: 11px;
-  padding: 0 5px;
 }
 
 .empty-box {

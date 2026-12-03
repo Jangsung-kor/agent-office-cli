@@ -29,7 +29,7 @@
 
           <label class="toggle-check">
             <input v-model="includeArchived" type="checkbox" />
-            <span>정리됨(보관) 세션 포함</span>
+            <span>보관됨 세션 포함</span>
           </label>
         </div>
 
@@ -41,7 +41,7 @@
             <span class="stat-hint mono">{{ totals.totalTokens.toLocaleString() }} tok</span>
           </div>
           <div class="stat-card">
-            <span class="stat-label">신규 입력 (Uncached)</span>
+            <span class="stat-label">신규 입력</span>
             <strong class="stat-value mono">{{ formatTokens(totals.inputTokens) }}</strong>
             <span class="stat-hint mono">{{ totals.inputTokens.toLocaleString() }} tok</span>
           </div>

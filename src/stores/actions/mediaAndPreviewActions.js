@@ -278,6 +278,26 @@ export async function handleMediaAndPreviewAction(type, payload, ctx) {
       }
       return true;
     }
+    case 'INSTALL_WORKSPACE_SKILL': {
+      const skillName = typeof (payload && payload.skillName) === 'string' ? payload.skillName.trim() : '';
+      if (!skillName) return true;
+      try {
+        const res = await fetch('/api/skills/install', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ skillName })
+        });
+        const data = await readJsonResponse(res, '스킬 설치');
+        if (!res.ok || !data.ok) {
+          lastError.value = (data && data.error) || '스킬 설치 실패';
+        } else {
+          lastError.value = '';
+        }
+      } catch (err) {
+        lastError.value = (err && err.message) || '스킬 설치 중 오류 발생';
+      }
+      return true;
+    }
     default:
       return false;
   }

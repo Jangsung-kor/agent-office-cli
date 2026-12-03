@@ -1,5 +1,5 @@
 <template>
-  <div class="chat-panel">
+  <div :class="['chat-panel', { 'is-expanded': isExpanded }]">
     <!-- 상단 탭 & 상태 컨트롤 바 -->
     <div class="panel-toolbar">
       <div class="tab-group">
@@ -64,6 +64,14 @@
           {{ panelData.messagesLoading ? '로딩...' : '새로고침' }}
         </button>
         <button type="button" class="tool-btn" @click="scrollToBottom(true)">맨 아래</button>
+        <button
+          type="button"
+          :class="['tool-btn', { 'is-expanded-btn': isExpanded }]"
+          title="대화·실행 로그·작업 폼을 전체 화면으로 확대/축소 (Esc로 닫기)"
+          @click="isExpanded = !isExpanded"
+        >
+          {{ isExpanded ? '축소' : '전체보기' }}
+        </button>
       </div>
     </div>
 
@@ -396,7 +404,7 @@
 </template>
 
 <script setup>
-import { ref, reactive, computed, watch, nextTick } from 'vue';
+import { ref, reactive, computed, watch, nextTick, onMounted, onUnmounted } from 'vue';
 import AgentSessionTokenBar from '@/components/AgentSessionTokenBar.vue';
 import AgentRawLogTab from '@/components/AgentRawLogTab.vue';
 import AgentFilePreviewModal from '@/components/AgentFilePreviewModal.vue';
@@ -431,6 +439,7 @@ const activeTab = computed({
   })
 });
 const chatFontSize = ref(readNumberStorage(STORAGE_FONT_SIZE_KEY, 13, MIN_FONT_SIZE, MAX_FONT_SIZE));
+const isExpanded = ref(false);
 const chatScrollRef = ref(null);
 const rawTabRef = ref(null);
 const isPinnedToBottom = ref(true);
@@ -665,6 +674,8 @@ const latestBlogDraft = computed(() => {
 const workflowFormData = computed(() => ({
   agentId: (props.panelData.agent && props.panelData.agent.id) || '',
   draft: (props.panelData && props.panelData.workflowForm) || {},
+  skills: (props.panelData && props.panelData.skills) || [],
+  targetWorkspace: (props.panelData && props.panelData.targetWorkspace) || '',
   attachments: props.panelData.workflowPhotos || [],
   uploadingAttachments: Boolean(props.panelData.uploadingAttachments),
   isBusy: Boolean(props.panelData.isBusy),
@@ -812,6 +823,20 @@ watch(
     scrollToBottom(true);
   }
 );
+
+function onDocKeydown(ev) {
+  if (ev.key === 'Escape' && isExpanded.value && !filePreview.value.open) {
+    isExpanded.value = false;
+  }
+}
+
+onMounted(() => {
+  document.addEventListener('keydown', onDocKeydown);
+});
+
+onUnmounted(() => {
+  document.removeEventListener('keydown', onDocKeydown);
+});
 </script>
 
 <style lang="scss" scoped>
@@ -821,6 +846,21 @@ watch(
   display: flex;
   flex-direction: column;
   background-color: $term-bg;
+
+  &.is-expanded {
+    position: fixed;
+    inset: 12px;
+    z-index: 500;
+    border: 1px solid $border-strong;
+    border-radius: 6px;
+    box-shadow: 0 12px 36px rgba(0, 0, 0, 0.55);
+  }
+}
+
+.tool-btn.is-expanded-btn {
+  background-color: $navy-accent;
+  border-color: $navy-border;
+  color: $text-primary;
 }
 
 .panel-toolbar {
@@ -1214,130 +1254,11 @@ watch(
   50% { opacity: 0; }
 }
 
-.markdown-body {
-  color: $text-primary;
-  font-size: 1em;
-  line-height: 1.65;
-  word-break: break-word;
-
-  :deep(p) {
-    margin-bottom: 8px;
-
-    &:last-child {
-      margin-bottom: 0;
-    }
-  }
-
-  :deep(h1),
-  :deep(h2),
-  :deep(h3),
-  :deep(h4) {
-    margin: 12px 0 6px;
-    font-weight: 700;
-    color: $text-primary;
-  }
-
-  :deep(ul),
-  :deep(ol) {
-    padding-left: 18px;
-    margin-bottom: 8px;
-  }
-
-  :deep(li) {
-    margin-bottom: 3px;
-  }
-
-  :deep(code) {
-    font-family: $font-mono;
-    font-size: 0.9em;
-    padding: 1px 4px;
-    background-color: $bg-elevated;
-    border-radius: 3px;
-    color: $term-blue;
-  }
-
-  :deep(table) {
-    width: 100%;
-    border-collapse: collapse;
-    margin: 8px 0;
-    font-size: 0.92em;
-  }
-
-  :deep(th),
-  :deep(td) {
-    border: 1px solid $border-subtle;
-    padding: 5px 8px;
-    text-align: left;
-  }
-
-  :deep(th) {
-    background-color: $bg-surface;
-    color: $text-secondary;
-  }
-
-  :deep(.md-code-wrap) {
-    margin: 8px 0;
-    border: 1px solid $border-subtle;
-    border-radius: 4px;
-    overflow: hidden;
-    background-color: $bg-input;
-  }
-
-  :deep(.md-code-head) {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    padding: 4px 9px;
-    background-color: $bg-surface;
-    border-bottom: 1px solid $border-subtle;
-    font-family: $font-mono;
-    font-size: 10.5px;
-    color: $text-muted;
-  }
-
-  :deep(.md-code-copy) {
-    padding: 1px 6px;
-    background-color: $bg-elevated;
-    border: 1px solid $border-strong;
-    border-radius: 3px;
-    color: $text-secondary;
-    font-size: 10.5px;
-    cursor: pointer;
-
-    &:hover {
-      color: $text-primary;
-    }
-  }
-
-  :deep(.md-pre) {
-    padding: 9px 11px;
-    overflow-x: auto;
-    margin: 0;
-
-    code {
-      background: transparent;
-      padding: 0;
-      color: $text-primary;
-    }
-  }
-}
-
 .c-muted { color: $text-muted; }
 .c-text { color: $text-secondary; }
 .c-green { color: $term-green; }
 .c-yellow { color: $term-yellow; }
 .c-blue { color: $term-blue; }
-
-:deep(.markdown-body a.local-file-link) {
-  color: $term-blue;
-  text-decoration: underline;
-  text-decoration-style: dotted;
-  cursor: pointer;
-
-  &:hover {
-    text-decoration-style: solid;
-  }
-}
 
 .delegation-cards {
   margin-top: 10px;

@@ -1,0 +1,155 @@
+// 채팅 답변 및 마크다운 문서 미리보기 모달 공용 스타일
+.markdown-body {
+  color: $text-primary;
+  font-size: 13px;
+  line-height: 1.65;
+  word-break: break-word;
+
+  p {
+    margin: 0 0 10px;
+
+    &:last-child {
+      margin-bottom: 0;
+    }
+  }
+
+  h1,
+  h2,
+  h3,
+  h4 {
+    margin: 14px 0 8px;
+    font-weight: 700;
+    line-height: 1.35;
+    color: $text-primary;
+
+    &:first-child {
+      margin-top: 0;
+    }
+  }
+
+  h1 {
+    font-size: 1.35em;
+    padding-bottom: 5px;
+    border-bottom: 1px solid $border-subtle;
+  }
+
+  h2 {
+    font-size: 1.18em;
+    padding-bottom: 4px;
+    border-bottom: 1px solid $border-subtle;
+  }
+
+  h3 {
+    font-size: 1.05em;
+  }
+
+  ul,
+  ol {
+    padding-left: 20px;
+    margin: 0 0 10px;
+  }
+
+  li {
+    margin-bottom: 4px;
+    line-height: 1.6;
+  }
+
+  blockquote {
+    margin: 10px 0;
+    padding: 6px 12px;
+    border-left: 3px solid $border-strong;
+    background-color: $bg-surface;
+    color: $text-secondary;
+  }
+
+  hr {
+    border: 0;
+    border-top: 1px solid $border-subtle;
+    margin: 14px 0;
+  }
+
+  code {
+    font-family: $font-mono;
+    font-size: 0.9em;
+    padding: 1px 4px;
+    background-color: $bg-elevated;
+    border-radius: 3px;
+    color: $term-blue;
+  }
+
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    margin: 10px 0;
+    font-size: 0.92em;
+  }
+
+  th,
+  td {
+    border: 1px solid $border-subtle;
+    padding: 6px 9px;
+    text-align: left;
+  }
+
+  th {
+    background-color: $bg-surface;
+    color: $text-secondary;
+  }
+
+  .md-code-wrap {
+    margin: 10px 0;
+    border: 1px solid $border-subtle;
+    border-radius: 4px;
+    overflow: hidden;
+    background-color: $bg-input;
+  }
+
+  .md-code-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 4px 9px;
+    background-color: $bg-surface;
+    border-bottom: 1px solid $border-subtle;
+    font-family: $font-mono;
+    font-size: 10.5px;
+    color: $text-muted;
+  }
+
+  .md-code-copy {
+    padding: 1px 6px;
+    background-color: $bg-elevated;
+    border: 1px solid $border-strong;
+    border-radius: 3px;
+    color: $text-secondary;
+    font-size: 10.5px;
+    cursor: pointer;
+
+    &:hover {
+      color: $text-primary;
+    }
+  }
+
+  .md-pre {
+    padding: 9px 11px;
+    overflow-x: auto;
+    margin: 0;
+
+    code {
+      background: transparent;
+      padding: 0;
+      color: $text-primary;
+    }
+  }
+
+  a.local-file-link {
+    color: $term-blue;
+    text-decoration: underline;
+    text-decoration-style: dotted;
+    cursor: pointer;
+
+    &:hover {
+      text-decoration-style: solid;
+    }
+  }
+}

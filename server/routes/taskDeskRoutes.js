@@ -3,7 +3,10 @@ const { isValidConvId, readJsonSafe } = require('../transcript');
 const {
   getTasksFile,
   readTaskDesks,
+  ensureDefaultTaskDesk,
   createTaskDesk,
+  bindTaskDeskShelf,
+  updateTaskDeskAutoInject,
   clearTaskDesk
 } = require('../taskDeskStore');
 
@@ -18,6 +21,7 @@ async function handleTaskDeskRoutes(req, res, urlPath, ctx) {
     getActiveProvider,
     getRuntime,
     getTargetWorkspace,
+    getWorkspaceRoster,
     getMappingFile,
     getSessionMetaFile,
     syncAbortedExplicitState,
@@ -34,9 +38,9 @@ async function handleTaskDeskRoutes(req, res, urlPath, ctx) {
       const provider = getActiveProvider();
       const tasksFile = getTasksFile(PROJECT_ROOT, provider.id);
       const desk = createTaskDesk(tasksFile, {
-        title: body.title,
+        title: typeof body.title === 'string' ? body.title : '',
         workspacePath: getTargetWorkspace(),
-        defaultTab: body.defaultTab || 'workflow'
+        defaultTab: body.defaultTab || 'chat'
       });
       broadcastSnapshot();
       sendJson(res, 200, { ok: true, providerId: provider.id, desk });
@@ -119,9 +123,90 @@ async function handleTaskDeskRoutes(req, res, urlPath, ctx) {
         fs.writeFileSync(metaFile, JSON.stringify(metaMap, null, 2), 'utf8');
       }
 
-      const cleared = clearTaskDesk(tasksFile, deskId);
+      const cleared = clearTaskDesk(tasksFile, deskId, getTargetWorkspace());
       broadcastSnapshot();
       sendJson(res, 200, { ok: true, providerId: provider.id, desk: cleared, convId: activeConvId });
+    } catch (e) {
+      sendJson(res, 400, { ok: false, error: e.message });
+    }
+    return true;
+  }
+
+  // 3. 서재 영역(규칙·인수인계서)을 기존 책상 또는 새 책상에 배치
+  if (req.method === 'POST' && urlPath === '/api/tasks/bind-shelf') {
+    try {
+      const body = await readRequestBody(req);
+      const shelfId = typeof body.shelfId === 'string' ? body.shelfId.trim() : '';
+      const deskId = typeof body.deskId === 'string' ? body.deskId.trim() : '';
+      const createNewDesk = Boolean(body.createNewDesk) || !deskId;
+      if (!shelfId) {
+        throw new Error('배치할 서재 영역 ID가 필요합니다.');
+      }
+
+      const roster = typeof getWorkspaceRoster === 'function' ? getWorkspaceRoster() : null;
+      const allShelves = (roster && Array.isArray(roster.allAgents)) ? roster.allAgents : [];
+      const shelf = allShelves.find(a => a && a.id === shelfId);
+      if (!shelf) {
+        throw new Error('서재에서 해당 영역을 찾을 수 없습니다: ' + shelfId);
+      }
+
+      const provider = getActiveProvider();
+      const runtime = getRuntime(provider.id);
+      const tasksFile = getTasksFile(PROJECT_ROOT, provider.id);
+      let desk = null;
+
+      if (createNewDesk) {
+        desk = createTaskDesk(tasksFile, {
+          title: shelf.name || shelf.id,
+          workspacePath: shelf.workspacePath || getTargetWorkspace(),
+          rootWorkspacePath: getTargetWorkspace(),
+          defaultTab: body.defaultTab || 'chat',
+          shelf
+        });
+      } else {
+        // 선택된 책상 ID가 워크스페이스 전환 등으로 어긋난 경우 현재 경로의 첫 활성 책상으로 보정
+        const activeDesks = ensureDefaultTaskDesk(tasksFile, getTargetWorkspace());
+        const resolvedDesk = activeDesks.find(d => d.id === deskId) || activeDesks[0];
+        const effectiveDeskId = resolvedDesk ? resolvedDesk.id : deskId;
+
+        // 기존 책상에 새 서재 영역을 배치할 때는 이전 세션 매핑을 해제해 새 인수인계 세션 준비
+        const mappingFile = getMappingFile(provider.id);
+        const mapping = readJsonSafe(mappingFile, {});
+        let mappingChanged = false;
+        for (const cId of Object.keys(mapping)) {
+          if (mapping[cId] === effectiveDeskId) {
+            delete mapping[cId];
+            mappingChanged = true;
+          }
+        }
+        if (mappingChanged) {
+          fs.writeFileSync(mappingFile, JSON.stringify(mapping, null, 2), 'utf8');
+        }
+        runtime.finishedJobs.delete(effectiveDeskId);
+        desk = bindTaskDeskShelf(tasksFile, effectiveDeskId, shelf);
+      }
+
+      broadcastSnapshot();
+      sendJson(res, 200, { ok: true, providerId: provider.id, desk });
+    } catch (e) {
+      sendJson(res, 400, { ok: false, error: e.message });
+    }
+    return true;
+  }
+
+  // 4. 책상의 서재 자료 첫 턴 자동 주입 설정 토글
+  if (req.method === 'POST' && urlPath === '/api/tasks/auto-inject') {
+    try {
+      const body = await readRequestBody(req);
+      const deskId = typeof body.deskId === 'string' ? body.deskId.trim() : '';
+      if (!deskId) {
+        throw new Error('대상 책상 ID가 필요합니다.');
+      }
+      const provider = getActiveProvider();
+      const tasksFile = getTasksFile(PROJECT_ROOT, provider.id);
+      const desk = updateTaskDeskAutoInject(tasksFile, deskId, body.enabled !== false);
+      broadcastSnapshot();
+      sendJson(res, 200, { ok: true, providerId: provider.id, desk });
     } catch (e) {
       sendJson(res, 400, { ok: false, error: e.message });
     }

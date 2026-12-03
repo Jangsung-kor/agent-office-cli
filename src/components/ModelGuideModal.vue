@@ -50,7 +50,7 @@
             </tbody>
           </table>
 
-          <div class="section-title">2. 추론 강도 (model_reasoning_effort) 차이</div>
+          <div class="section-title">2. 추론 강도 차이</div>
           <table class="guide-table">
             <thead>
               <tr>

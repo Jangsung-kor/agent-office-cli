@@ -3,8 +3,23 @@ const os = require('os');
 const path = require('path');
 const { translateErrorByRules, explainErrorWithProvider } = require('../errorTranslator');
 
+function copyDirRecursiveSync(srcDir, destDir) {
+  fs.mkdirSync(destDir, { recursive: true });
+  const entries = fs.readdirSync(srcDir, { withFileTypes: true });
+  for (let i = 0; i < entries.length; i++) {
+    const ent = entries[i];
+    const srcPath = path.join(srcDir, ent.name);
+    const destPath = path.join(destDir, ent.name);
+    if (ent.isDirectory()) {
+      copyDirRecursiveSync(srcPath, destPath);
+    } else if (ent.isFile()) {
+      fs.copyFileSync(srcPath, destPath);
+    }
+  }
+}
+
 /**
- * 파일 업로드·오류 해석·문서 미리보기·안전 종료 REST 라우트 처리
+ * 파일 업로드·오류 해석·문서 미리보기·스킬 설치·안전 종료 REST 라우트 처리
  * @returns {Promise<boolean>} 요청을 처리했으면 true
  */
 async function handleUtilityRoutes(req, res, urlPath, ctx) {
@@ -15,6 +30,7 @@ async function handleUtilityRoutes(req, res, urlPath, ctx) {
     isValidAgentId,
     resolveAgentWorkspace,
     getActiveProvider,
+    broadcastSnapshot,
     readRequestBody,
     sendJson
   } = ctx;
@@ -294,6 +310,45 @@ async function handleUtilityRoutes(req, res, urlPath, ctx) {
         'Cache-Control': 'private, max-age=300'
       });
       fs.createReadStream(targetPath).pipe(res);
+    } catch (e) {
+      sendJson(res, 400, { ok: false, error: e.message });
+    }
+    return true;
+  }
+
+  // 10-4. 오피스 내장 스킬을 현재 작업 폴더(.agents/skills/<skillName>)에 설치
+  if (req.method === 'POST' && urlPath === '/api/skills/install') {
+    try {
+      const body = await readRequestBody(req);
+      const skillName = typeof body.skillName === 'string' ? body.skillName.trim() : '';
+      if (!/^[a-z0-9_-]{2,60}$/i.test(skillName)) {
+        sendJson(res, 400, { ok: false, error: '유효하지 않은 스킬 이름입니다.' });
+        return true;
+      }
+      const builtInRoot = path.resolve(PROJECT_ROOT, '.agents', 'skills');
+      const srcDir = path.resolve(builtInRoot, skillName);
+      if (!srcDir.startsWith(builtInRoot + path.sep) || !fs.existsSync(path.join(srcDir, 'SKILL.md'))) {
+        sendJson(res, 404, { ok: false, error: `내장 스킬을 찾을 수 없습니다: ${skillName}` });
+        return true;
+      }
+      const targetWs = path.resolve(getTargetWorkspace() || PROJECT_ROOT);
+      const destRoot = path.resolve(targetWs, '.agents', 'skills');
+      const destDir = path.resolve(destRoot, skillName);
+      if (!destDir.startsWith(destRoot + path.sep)) {
+        sendJson(res, 400, { ok: false, error: '허용되지 않은 대상 경로입니다.' });
+        return true;
+      }
+      if (srcDir.toLowerCase() !== destDir.toLowerCase()) {
+        copyDirRecursiveSync(srcDir, destDir);
+      }
+      if (typeof broadcastSnapshot === 'function') {
+        broadcastSnapshot();
+      }
+      sendJson(res, 200, {
+        ok: true,
+        skillName,
+        installedPath: destDir
+      });
     } catch (e) {
       sendJson(res, 400, { ok: false, error: e.message });
     }

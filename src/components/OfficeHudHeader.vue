@@ -41,7 +41,7 @@
       <button
         type="button"
         :class="['btn', 'btn-sm', { 'btn-working-alert': workingSessionCount > 0 }]"
-        title="세션 작업 현황 확인, 정리(보관/삭제), 작업 중 세션 종료"
+        title="세션 현황 확인 및 보관·삭제"
         @click="emitAction('OPEN_SESSION_MODAL')"
       >
         세션 ({{ workingSessionCount > 0 ? `${workingSessionCount}/` : '' }}{{ activeSessionCount }})
@@ -52,7 +52,7 @@
         class="btn btn-sm btn-primary"
         @click="emitAction('OPEN_TEAM_MODAL')"
       >
-        팀 구성 ({{ hudInfo.activeTeamCount }}/{{ hudInfo.allAgentsCount }})
+        서재
       </button>
     </div>
   </header>

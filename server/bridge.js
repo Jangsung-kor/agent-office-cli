@@ -25,7 +25,14 @@ const {
 const { handleAgentRoutes } = require('./routes/agentRoutes');
 const { handleUtilityRoutes } = require('./routes/utilityRoutes');
 const { handleIntegrationRoutes } = require('./routes/integrationRoutes');
-const { getTasksFile, listActiveTaskDesks, bindTaskDeskConvId } = require('./taskDeskStore');
+const {
+  getTasksFile,
+  readTaskDesks,
+  listActiveTaskDesks,
+  ensureDefaultTaskDesk,
+  bindTaskDeskConvId,
+  clearTaskDesksByConvIds
+} = require('./taskDeskStore');
 const { handleTaskDeskRoutes } = require('./routes/taskDeskRoutes');
 
 // 기본 포트 3110 사용 (포트 충돌 방지)
@@ -268,6 +275,13 @@ function setTargetWorkspace(nextPath) {
  * @return {String}
  */
 function resolveAgentWorkspace(agentId) {
+  try {
+    const tasksFile = getTasksFile(PROJECT_ROOT, activeProviderId);
+    const desk = readTaskDesks(tasksFile).find(d => d && !d.archived && d.id === agentId);
+    if (desk && desk.workspacePath && fs.existsSync(desk.workspacePath)) {
+      return desk.workspacePath;
+    }
+  } catch (_) {}
   const list = (workspaceRoster.activeAgents || []).concat(workspaceRoster.allAgents || []);
   const def = list.find(a => a && a.id === agentId);
   if (def && def.workspacePath && fs.existsSync(def.workspacePath)) {
@@ -278,7 +292,7 @@ function resolveAgentWorkspace(agentId) {
 
 /**
  * 특정 에이전트의 인수인계서 생성 대상 워크스페이스·규칙 디렉터리·규칙 에이전트 ID 해석
- * 다중 프로젝트(e:\github 등) 모드에서도 하위 프로젝트(dcim)의 Rules/Personal 경로를 정확히 유지함
+ * 다중 프로젝트(e:\github 등) 모드 및 서재 영역이 배치된 공유 책상에서도 정확한 경로를 유지함
  * @author Jangsung
  * @param {String} agentId
  * @param {Object|null} agentSnap
@@ -286,10 +300,13 @@ function resolveAgentWorkspace(agentId) {
  */
 function resolveAgentHandoverMeta(agentId, agentSnap) {
   const list = (workspaceRoster.activeAgents || []).concat(workspaceRoster.allAgents || []);
-  const def = list.find(a => a && a.id === agentId) || null;
+  const shelfId = (agentSnap && agentSnap.shelfId) || '';
+  const def = (shelfId ? list.find(a => a && a.id === shelfId) : null)
+    || list.find(a => a && a.id === agentId)
+    || null;
   const targetWorkspace = resolveAgentWorkspace(agentId);
-  const domainPath = (def && def.domainPath) || (agentSnap && agentSnap.domainPath) || '';
-  let ruleAgentId = (def && def.ruleAgentId) || agentId;
+  const domainPath = (def && def.domainPath) || (agentSnap && (agentSnap.rulePath || agentSnap.domainPath)) || '';
+  let ruleAgentId = (def && def.ruleAgentId) || shelfId || agentId;
   let rulesDir = (def && def.rulesDir) || '';
 
   if (!rulesDir && domainPath && !domainPath.includes('..') && !domainPath.includes('(')) {
@@ -361,25 +378,28 @@ function buildSnapshot(providerId = activeProviderId) {
   const sessionMetaMap = readJsonSafe(getSessionMetaFile(provider.id), {});
   const explicitStateFile = readJsonSafe(getStateFile(provider.id), {});
   const explicitAgents = explicitStateFile.agents || {};
-  const baseActiveAgents = Array.isArray(workspaceRoster.activeAgents) && workspaceRoster.activeAgents.length > 0
-    ? workspaceRoster.activeAgents
-    : [{ id: 'Master', name: 'Master', role: '팀 총괄 / PM', source: 'preset', isLead: true, domainPath: `${DEFAULT_RULES_DIR}/Master/RULE.md` }];
+  const allShelves = Array.isArray(workspaceRoster.allAgents) ? workspaceRoster.allAgents : [];
   const tasksFile = getTasksFile(PROJECT_ROOT, provider.id);
-  const taskDeskDefs = listActiveTaskDesks(tasksFile, getTargetWorkspace()).map(desk => ({
+  const taskDeskDefs = ensureDefaultTaskDesk(tasksFile, getTargetWorkspace()).map(desk => ({
     id: desk.id,
     name: desk.name || desk.title,
-    role: desk.role || '업무 책상',
+    role: desk.role || '공유 책상',
     quickPrompts: [],
     source: 'task-desk',
     isLead: false,
     isTaskDesk: true,
-    defaultTab: desk.defaultTab || 'workflow',
+    defaultTab: desk.defaultTab || 'chat',
     taskConvId: desk.convId || null,
-    domainPath: '',
+    shelfId: desk.shelfId || null,
+    shelfName: desk.shelfName || '',
+    rulePath: desk.rulePath || '',
+    handoverPath: desk.handoverPath || '',
+    autoInjectContext: desk.autoInjectContext !== false,
+    domainPath: desk.rulePath || '',
     workspacePath: desk.workspacePath || getTargetWorkspace()
   }));
-  const activeAgents = baseActiveAgents.concat(taskDeskDefs);
-  const rawDetectedSessions = provider.scanSessions(runtime.sessionCache, manualMapping, baseActiveAgents);
+  const activeAgents = taskDeskDefs;
+  const rawDetectedSessions = provider.scanSessions(runtime.sessionCache, manualMapping, allShelves);
 
   const runningByConvId = new Map();
   for (const rJob of runtime.runningJobs.values()) {
@@ -444,8 +464,10 @@ function buildSnapshot(providerId = activeProviderId) {
   }
 
   const agentMap = {};
-  for (const agentDef of activeAgents) {
+  for (let agentIdx = 0; agentIdx < activeAgents.length; agentIdx++) {
+    const agentDef = activeAgents[agentIdx];
     const id = agentDef.id;
+    const seatLabel = `책상 ${agentIdx + 1}`;
     const exp = explicitAgents[id];
     const expUpdatedMs = exp && exp.updatedAt ? new Date(exp.updatedAt).getTime() : 0;
     const expFresh = Boolean(expUpdatedMs && (nowMs - expUpdatedMs < 10 * 60 * 1000));
@@ -495,15 +517,33 @@ function buildSnapshot(providerId = activeProviderId) {
       };
     };
 
+    // 단일 대표 이름 원칙: 서재 영역 이름 > 연결된 세션 이름(alias/첫 질문 요약) > 자리 번호(책상 N)
+    const matchedMeta = targetConvId ? (sessionMetaMap[targetConvId] || {}) : {};
+    const sessionAlias = (typeof matchedMeta.alias === 'string' && matchedMeta.alias.trim())
+      ? matchedMeta.alias.trim()
+      : '';
+    const sessionPreview = (matchedSession && typeof matchedSession.titlePreview === 'string')
+      ? matchedSession.titlePreview.replace(/\s+/g, ' ').trim().slice(0, 18)
+      : '';
+    const shelfDisplayName = agentDef.shelfId ? (agentDef.shelfName || agentDef.shelfId) : '';
+    const resolvedDisplayName = shelfDisplayName || sessionAlias || sessionPreview || seatLabel;
+
     const baseMeta = {
-      name: agentDef.name || id,
-      role: agentDef.role || '실무 에이전트',
+      name: resolvedDisplayName,
+      seatLabel,
+      sessionAlias,
+      role: agentDef.role || '공유 책상',
       quickPrompts: Array.isArray(agentDef.quickPrompts) ? agentDef.quickPrompts : [],
-      agentSource: agentDef.source || 'preset',
+      agentSource: agentDef.source || 'task-desk',
       isLead: Boolean(agentDef.isLead),
       isTaskDesk: Boolean(agentDef.isTaskDesk),
       defaultTab: agentDef.defaultTab || null,
-      domainPath: agentDef.isTaskDesk ? '' : (agentDef.domainPath || `${workspaceRoster.rulesDir}/${id}/RULE.md`),
+      shelfId: agentDef.shelfId || null,
+      shelfName: agentDef.shelfName || '',
+      rulePath: agentDef.rulePath || '',
+      handoverPath: agentDef.handoverPath || '',
+      autoInjectContext: agentDef.autoInjectContext !== false,
+      domainPath: agentDef.rulePath || (agentDef.isTaskDesk ? '' : (agentDef.domainPath || `${workspaceRoster.rulesDir}/${id}/RULE.md`)),
       workspacePath: agentDef.workspacePath || getTargetWorkspace()
     };
 
@@ -651,6 +691,13 @@ function buildSnapshot(providerId = activeProviderId) {
     }
   }
 
+  const taskDeskByConvId = new Map();
+  for (const ag of Object.values(agentMap)) {
+    if (ag && ag.isTaskDesk && ag.convId) {
+      taskDeskByConvId.set(ag.convId, { id: ag.id, title: ag.name || ag.id });
+    }
+  }
+
   const sessionList = detectedSessions.slice(0, 80).map(s => {
     const meta = sessionMetaMap[s.convId] || {};
     const rJob = runningByConvId.get(s.convId) || null;
@@ -658,10 +705,15 @@ function buildSnapshot(providerId = activeProviderId) {
     const u = s.tokenUsage || createEmptyTokenUsage();
     const startedAtIso = s.startedAtIso || u.startedAtIso || s.lastActiveIso || null;
     const durationMs = Number(s.durationMs || u.durationMs || 0);
+    const boundTaskDesk = taskDeskByConvId.get(s.convId) || null;
     return {
       convId: s.convId,
       origin: s.origin || provider.id,
       role: s.role,
+      taskDeskId: boundTaskDesk ? boundTaskDesk.id : null,
+      taskDeskTitle: boundTaskDesk
+        ? ((agentMap[boundTaskDesk.id] && agentMap[boundTaskDesk.id].name) || boundTaskDesk.title || '')
+        : '',
       workspacePath: s.workspacePath || null,
       state: s.state,
       isWorking,
@@ -975,6 +1027,9 @@ function deleteSessionsByIds(provider, runtime, convIds) {
 
   fs.writeFileSync(mappingFile, JSON.stringify(mapping, null, 2), 'utf8');
   fs.writeFileSync(metaFile, JSON.stringify(metaMap, null, 2), 'utf8');
+  if (deletedIds.length > 0) {
+    clearTaskDesksByConvIds(getTasksFile(PROJECT_ROOT, provider.id), deletedIds);
+  }
   return deletedIds;
 }
 
@@ -1121,6 +1176,7 @@ const server = http.createServer(async (req, res) => {
       }
 
       const nowIso = new Date().toISOString();
+      const archivedConvIds = [];
       for (const rawId of targetIds) {
         const cid = typeof rawId === 'string' ? rawId.trim() : '';
         if (!isValidConvId(cid)) {
@@ -1137,15 +1193,21 @@ const server = http.createServer(async (req, res) => {
         };
         metaMap[cid] = next;
 
-        if (next.archived && mapping[cid]) {
-          delete mapping[cid];
-          mappingChanged = true;
+        if (next.archived) {
+          archivedConvIds.push(cid);
+          if (mapping[cid]) {
+            delete mapping[cid];
+            mappingChanged = true;
+          }
         }
       }
 
       fs.writeFileSync(metaFile, JSON.stringify(metaMap, null, 2), 'utf8');
       if (mappingChanged) {
         fs.writeFileSync(mappingFile, JSON.stringify(mapping, null, 2), 'utf8');
+      }
+      if (archivedConvIds.length > 0) {
+        clearTaskDesksByConvIds(getTasksFile(PROJECT_ROOT, provider.id), archivedConvIds);
       }
       broadcastSnapshot();
       sendJson(res, 200, { ok: true, providerId: provider.id, meta: metaMap });
@@ -1293,6 +1355,11 @@ const server = http.createServer(async (req, res) => {
       }
 
       fs.writeFileSync(mappingFile, JSON.stringify(mapping, null, 2), 'utf8');
+      if (agentId) {
+        try {
+          bindTaskDeskConvId(getTasksFile(PROJECT_ROOT, activeProviderId), agentId, convId || null);
+        } catch (_) {}
+      }
       broadcastSnapshot();
       sendJson(res, 200, { ok: true, providerId: activeProviderId, mapping });
     } catch (e) {
@@ -1456,7 +1523,33 @@ const server = http.createServer(async (req, res) => {
       const displayPrompt = attachmentText ? `${cleanPrompt}\n${attachmentText}` : cleanPrompt;
       let execPrompt = displayPrompt;
       const agentCwd = resolveAgentWorkspace(agentId);
-      if (!targetConvId && agentSnap && !agentSnap.isTaskDesk) {
+      if (!targetConvId && agentSnap && agentSnap.isTaskDesk && agentSnap.shelfId && agentSnap.autoInjectContext !== false) {
+        const shelfParts = [];
+        const shelfLabel = agentSnap.shelfName || agentSnap.shelfId;
+        shelfParts.push(`서재 영역: ${shelfLabel}`);
+
+        const resolveShelfFile = rawRel => {
+          if (!rawRel || typeof rawRel !== 'string' || rawRel.includes('(')) return '';
+          const absCandidate = path.isAbsolute(rawRel) ? rawRel : path.join(agentCwd, rawRel);
+          if (fs.existsSync(absCandidate)) return rawRel;
+          const rootCandidate = path.join(getTargetWorkspace(), rawRel);
+          if (fs.existsSync(rootCandidate)) return rawRel;
+          return '';
+        };
+
+        const validRule = resolveShelfFile(agentSnap.rulePath);
+        const validHandover = resolveShelfFile(agentSnap.handoverPath);
+        if (validRule) {
+          shelfParts.push(`규칙 파일: ${validRule}`);
+        }
+        if (validHandover) {
+          shelfParts.push(`인수인계서: ${validHandover}`);
+        }
+        if (validRule || validHandover) {
+          shelfParts.push('위 서재 파일을 먼저 읽고 기존 맥락과 규칙에 맞춰 작업을 이어서 수행하세요');
+          execPrompt = `[${shelfParts.join(' | ')}]\n${displayPrompt}`;
+        }
+      } else if (!targetConvId && agentSnap && !agentSnap.isTaskDesk) {
         const ctxParts = [];
         const roleLabel = agentSnap.role ? ` (${agentSnap.role})` : '';
         ctxParts.push(`담당 역할: ${agentSnap.name || agentId}${roleLabel}`);
@@ -1577,6 +1670,7 @@ const server = http.createServer(async (req, res) => {
     getActiveProvider,
     getRuntime,
     getTargetWorkspace,
+    getWorkspaceRoster: () => workspaceRoster,
     getMappingFile,
     getSessionMetaFile,
     syncAbortedExplicitState,
@@ -1604,6 +1698,7 @@ const server = http.createServer(async (req, res) => {
     isValidAgentId,
     resolveAgentWorkspace,
     getActiveProvider,
+    broadcastSnapshot,
     readRequestBody,
     sendJson
   })) {

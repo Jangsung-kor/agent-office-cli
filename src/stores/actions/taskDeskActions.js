@@ -21,6 +21,9 @@ export async function handleTaskDeskAction(type, payload, ctx) {
     submittingByAgent,
     naverDraftStateByAgent,
     officeAgents,
+    promptPrefs,
+    activeSessionMessages,
+    activeSessionUsage,
     lastError,
     dispatchAction
   } = ctx;
@@ -54,22 +57,18 @@ export async function handleTaskDeskAction(type, payload, ctx) {
 
     case 'CREATE_TASK_DESK': {
       const title = typeof (payload && payload.title) === 'string' ? payload.title.trim() : '';
-      if (!title) {
-        lastError.value = '새 업무 이름을 입력해 주세요.';
-        return true;
-      }
       try {
         const res = await fetch('/api/tasks/create', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             title,
-            defaultTab: (payload && payload.defaultTab) || 'workflow'
+            defaultTab: (payload && payload.defaultTab) || 'chat'
           })
         });
-        const data = await readJsonResponse(res, '새 업무 책상 생성');
+        const data = await readJsonResponse(res, '새 책상 추가');
         if (!res.ok || !data.ok || !data.desk) {
-          lastError.value = (data && data.error) || '새 업무 책상 생성 실패';
+          lastError.value = (data && data.error) || '새 책상 추가 실패';
           return true;
         }
         const desk = data.desk;
@@ -79,16 +78,16 @@ export async function handleTaskDeskAction(type, payload, ctx) {
             [desk.id]: {
               id: desk.id,
               name: desk.name || desk.title,
-              role: desk.role || '업무 책상',
+              role: desk.role || '책상',
               agentSource: 'task-desk',
               isLead: false,
               isTaskDesk: true,
-              defaultTab: desk.defaultTab || 'workflow',
+              defaultTab: desk.defaultTab || 'chat',
               workspacePath: desk.workspacePath || '',
               source: 'none',
               convId: null,
               state: 'IDLE',
-              bubbleText: '새 업무 대기 중',
+              bubbleText: '새 책상 대기 중',
               currentTask: '-',
               currentTaskSummary: '-',
               currentTaskRaw: '-',
@@ -101,11 +100,33 @@ export async function handleTaskDeskAction(type, payload, ctx) {
         }
         activeTabByAgent.value = {
           ...activeTabByAgent.value,
-          [desk.id]: desk.defaultTab || 'workflow'
+          [desk.id]: desk.defaultTab || 'chat'
         };
         await dispatchAction({ type: 'SELECT_AGENT', payload: { agentId: desk.id } });
       } catch (err) {
-        lastError.value = (err && err.message) || '새 업무 책상 생성 중 오류 발생';
+        lastError.value = (err && err.message) || '새 책상 추가 중 오류 발생';
+      }
+      return true;
+    }
+
+    case 'START_NEW_SESSION_ON_DESK': {
+      const targetId = (payload && payload.agentId) || selectedAgentId.value;
+      if (!targetId) return true;
+      const targetAgent = agents.value[targetId] || (officeAgents.value || []).find(a => a && a.id === targetId) || null;
+      if (targetAgent && targetAgent.convId) {
+        await dispatchAction({
+          type: 'UPDATE_MAPPING',
+          payload: { agentId: targetId, convId: null }
+        });
+      }
+      if (promptPrefs && promptPrefs.value) {
+        promptPrefs.value = { ...promptPrefs.value, createNewSession: true };
+      }
+      if (activeSessionMessages) {
+        activeSessionMessages.value = [];
+      }
+      if (activeSessionUsage) {
+        activeSessionUsage.value = null;
       }
       return true;
     }
@@ -134,8 +155,6 @@ export async function handleTaskDeskAction(type, payload, ctx) {
           delete next[deskId];
           mapRef.value = next;
         };
-        omitKey(agents);
-        omitKey(activeTabByAgent);
         omitKey(workflowFormByAgent);
         omitKey(workflowPhotosByAgent);
         omitKey(attachmentsByAgent);
@@ -144,15 +163,153 @@ export async function handleTaskDeskAction(type, payload, ctx) {
         omitKey(submittingByAgent);
         omitKey(naverDraftStateByAgent);
 
+        if (data.desk && data.desk.wasReset) {
+          const resetDesk = data.desk;
+          agents.value = {
+            ...agents.value,
+            [deskId]: {
+              id: resetDesk.id,
+              name: resetDesk.name || '책상 1',
+              role: resetDesk.role || '공유 책상',
+              agentSource: 'task-desk',
+              isLead: false,
+              isTaskDesk: true,
+              defaultTab: resetDesk.defaultTab || 'chat',
+              shelfId: null,
+              shelfName: '',
+              rulePath: '',
+              handoverPath: '',
+              autoInjectContext: true,
+              workspacePath: resetDesk.workspacePath || '',
+              source: 'none',
+              convId: null,
+              state: 'IDLE',
+              bubbleText: '대기 중',
+              currentTask: '-',
+              currentTaskSummary: '-',
+              currentTaskRaw: '-',
+              currentTool: '-',
+              fileSizeMB: 0,
+              lastStepIndex: 0,
+              logs: []
+            }
+          };
+          if (selectedAgentId.value === deskId) {
+            if (activeSessionMessages) activeSessionMessages.value = [];
+            if (activeSessionUsage) activeSessionUsage.value = null;
+          }
+          return true;
+        }
+
+        omitKey(agents);
+        omitKey(activeTabByAgent);
+
         if (selectedAgentId.value === deskId) {
           const remaining = (officeAgents.value || []).filter(a => a && a.id !== deskId);
-          const fallback = remaining.find(a => a.id === 'Master') || remaining[0];
+          const fallback = remaining[0];
           if (fallback && fallback.id) {
             await dispatchAction({ type: 'SELECT_AGENT', payload: { agentId: fallback.id } });
           }
         }
       } catch (err) {
         lastError.value = (err && err.message) || '업무 책상 치우기 중 오류 발생';
+      }
+      return true;
+    }
+
+    case 'BIND_SHELF_TO_DESK': {
+      const shelfId = String((payload && payload.shelfId) || '').trim();
+      const createNewDesk = Boolean(payload && payload.createNewDesk);
+      const rawSelectedId = String((payload && payload.deskId) || selectedAgentId.value || '').trim();
+      const fallbackDeskId = (officeAgents.value && officeAgents.value[0] && officeAgents.value[0].id) || '';
+      const resolvedSelectedId = (rawSelectedId && agents.value && agents.value[rawSelectedId])
+        ? rawSelectedId
+        : fallbackDeskId;
+      const targetDeskId = createNewDesk ? '' : resolvedSelectedId;
+      if (!shelfId) return true;
+      try {
+        const res = await fetch('/api/tasks/bind-shelf', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            deskId: targetDeskId,
+            shelfId,
+            createNewDesk
+          })
+        });
+        const data = await readJsonResponse(res, '서재 영역 배치');
+        if (!res.ok || !data.ok || !data.desk) {
+          lastError.value = (data && data.error) || '서재 영역 배치 실패';
+          return true;
+        }
+        const desk = data.desk;
+        agents.value = {
+          ...agents.value,
+          [desk.id]: {
+            ...(agents.value[desk.id] || {}),
+            id: desk.id,
+            name: desk.name || desk.title,
+            role: desk.role || '서재 작업',
+            agentSource: 'task-desk',
+            isLead: false,
+            isTaskDesk: true,
+            defaultTab: desk.defaultTab || 'chat',
+            shelfId: desk.shelfId || null,
+            shelfName: desk.shelfName || '',
+            rulePath: desk.rulePath || '',
+            handoverPath: desk.handoverPath || '',
+            autoInjectContext: desk.autoInjectContext !== false,
+            domainPath: desk.rulePath || '',
+            workspacePath: desk.workspacePath || '',
+            convId: null,
+            state: 'IDLE',
+            bubbleText: '서재 자료 준비 완료',
+            currentTask: '-',
+            currentTaskSummary: '-',
+            currentTaskRaw: '-',
+            currentTool: '-',
+            logs: []
+          }
+        };
+        if (promptPrefs && promptPrefs.value) {
+          promptPrefs.value = { ...promptPrefs.value, createNewSession: true };
+        }
+        if (activeSessionMessages) activeSessionMessages.value = [];
+        if (activeSessionUsage) activeSessionUsage.value = null;
+        await dispatchAction({ type: 'SELECT_AGENT', payload: { agentId: desk.id } });
+        await dispatchAction({ type: 'CLOSE_MODAL' });
+      } catch (err) {
+        lastError.value = (err && err.message) || '서재 영역 배치 중 오류 발생';
+      }
+      return true;
+    }
+
+    case 'TOGGLE_DESK_AUTO_INJECT': {
+      const deskId = String((payload && payload.deskId) || selectedAgentId.value || '').trim();
+      const enabled = payload && payload.enabled !== undefined ? Boolean(payload.enabled) : true;
+      if (!deskId) return true;
+      try {
+        const res = await fetch('/api/tasks/auto-inject', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ deskId, enabled })
+        });
+        const data = await readJsonResponse(res, '서재 자동 참조 변경');
+        if (!res.ok || !data.ok) {
+          lastError.value = (data && data.error) || '서재 자동 참조 변경 실패';
+          return true;
+        }
+        if (agents.value[deskId]) {
+          agents.value = {
+            ...agents.value,
+            [deskId]: {
+              ...agents.value[deskId],
+              autoInjectContext: enabled
+            }
+          };
+        }
+      } catch (err) {
+        lastError.value = (err && err.message) || '서재 자동 참조 변경 중 오류 발생';
       }
       return true;
     }

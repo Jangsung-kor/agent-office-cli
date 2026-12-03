@@ -32,7 +32,7 @@ const OFFICE_CHIPS = [
 export const ZONES = {
   LOUNGE: {
     id: 'LOUNGE',
-    name: '휴게실 (LOUNGE)',
+    name: '휴게실',
     x: 28,
     y: 20,
     w: 984,
@@ -43,7 +43,7 @@ export const ZONES = {
   },
   OFFICE: {
     id: 'OFFICE',
-    name: '사무실 (OFFICE)',
+    name: '사무실',
     x: 28,
     y: 270,
     w: 984,
@@ -162,7 +162,7 @@ export function buildResponsiveOfficeSpec(availW, availH) {
   const zones = {
     LOUNGE: {
       id: 'LOUNGE',
-      name: '휴게실 (LOUNGE)',
+      name: '휴게실',
       x: padX,
       y: loungeY,
       w: innerW,
@@ -173,7 +173,7 @@ export function buildResponsiveOfficeSpec(availW, availH) {
     },
     OFFICE: {
       id: 'OFFICE',
-      name: '사무실 (OFFICE)',
+      name: '사무실',
       x: padX,
       y: officeY,
       w: innerW,

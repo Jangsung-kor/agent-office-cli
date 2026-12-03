@@ -179,6 +179,7 @@ function submitRevision() {
     type: 'SEND_PROMPT',
     payload: {
       agentId: props.agentId,
+      preferDirectExecution: true,
       prompt
     }
   });

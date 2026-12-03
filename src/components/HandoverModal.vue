@@ -1,45 +1,60 @@
 <template>
   <BaseModal
-    :visible="Boolean(modalData.visible && modalData.handover)"
-    :title="modalData.handover ? `세션 인수인계서 생성 완료 — ${modalData.handover.agentId} (${modalData.handover.healthLabel}, ${modalData.handover.fileSizeMB}MB)` : ''"
+    :visible="Boolean(modalData.visible)"
+    :title="modalTitle"
     max-width="820px"
     max-height="88vh"
-    body-gap="0px"
+    body-gap="12px"
     @close="closeModal"
   >
-    <div v-if="modalData.handover">
-      <div class="modal-desc">
-        표준 규격(<code>SESSION_HANDOVER_TEMPLATE.md</code>)에 따라 아래 경로에 저장했습니다.
-      </div>
+    <div class="cleanup-choices">
+      <button
+        type="button"
+        class="choice-card"
+        :disabled="!hasConvId || modalData.loading"
+        @click="generateHandover"
+      >
+        <span class="choice-title">{{ modalData.loading ? '인수인계서 생성 중...' : '인수인계서 생성' }}</span>
+        <span class="choice-desc">
+          {{ shelfReturnHint }}
+        </span>
+      </button>
+
+      <button
+        type="button"
+        class="choice-card is-archive"
+        :disabled="modalData.loading"
+        @click="archiveAndClearDesk"
+      >
+        <span class="choice-title">세션 보관</span>
+        <span class="choice-desc">현재 세션을 보관하고 책상을 비움</span>
+      </button>
+    </div>
+
+    <div v-if="modalData.handover" class="handover-result">
       <div class="path-box">{{ modalData.handover.filePath }}</div>
       <div class="section-label">문서 내용</div>
       <pre class="doc-pre">{{ modalData.handover.content }}</pre>
-      <div v-if="copyFeedback" class="copy-feedback">{{ copyFeedback }}</div>
     </div>
 
+    <div v-if="copyFeedback" class="copy-feedback">{{ copyFeedback }}</div>
+
     <template #footer>
-      <button type="button" class="btn btn-warn" @click="copyText(modalData.handover.agentRefinePrompt, '보완 지시문')">
-        보완 지시문 복사
-      </button>
-      <button type="button" class="btn btn-primary" @click="copyText(modalData.handover.bootstrapPrompt, '새 세션 프롬프트')">
-        새 세션 프롬프트 복사
-      </button>
-      <button
-        v-if="modalData.handover && modalData.handover.convId"
-        type="button"
-        class="btn"
-        title="정리가 끝난 이 세션을 보관(숨김) 상태로 전환"
-        @click="archiveHandoverSession"
-      >
-        이 세션 보관(정리 완료)
-      </button>
+      <template v-if="modalData.handover">
+        <button type="button" class="btn btn-warn" @click="copyText(modalData.handover.agentRefinePrompt, '보완 지시문')">
+          보완 지시문 복사
+        </button>
+        <button type="button" class="btn btn-primary" @click="copyText(modalData.handover.bootstrapPrompt, '새 세션 프롬프트')">
+          새 세션 프롬프트 복사
+        </button>
+      </template>
       <button type="button" class="btn" @click="closeModal">닫기</button>
     </template>
   </BaseModal>
 </template>
 
 <script setup>
-import { ref } from 'vue';
+import { ref, computed } from 'vue';
 import BaseModal from '@/components/BaseModal.vue';
 
 const props = defineProps({
@@ -52,19 +67,71 @@ const props = defineProps({
 const emit = defineEmits(['action']);
 const copyFeedback = ref('');
 
+const agent = computed(() => (props.modalData && props.modalData.agent) || {});
+const isTaskDesk = computed(() => Boolean(agent.value && agent.value.isTaskDesk));
+const hasConvId = computed(() => Boolean(agent.value && agent.value.convId));
+const shelfReturnHint = computed(() => {
+  const shelfName = agent.value && (agent.value.shelfName || agent.value.shelfId);
+  if (shelfName) {
+    return `서재 '${shelfName}' 영역에 HANDOVER.md 반납`;
+  }
+  return '현재 대화를 HANDOVER.md로 요약 저장';
+});
+
+const modalTitle = computed(() => {
+  const name = agent.value.name || agent.value.id || '책상';
+  const h = props.modalData && props.modalData.handover;
+  if (h) {
+    return `책상 치우기 — ${name} (${h.healthLabel}, ${h.fileSizeMB}MB)`;
+  }
+  return `책상 치우기 — ${name}`;
+});
+
 function closeModal() {
   copyFeedback.value = '';
   emit('action', { type: 'CLOSE_MODAL' });
 }
 
-function archiveHandoverSession() {
-  const handover = props.modalData && props.modalData.handover;
-  if (!handover || !handover.convId) return;
+function generateHandover() {
+  if (!hasConvId.value || props.modalData.loading) return;
+  copyFeedback.value = '';
   emit('action', {
-    type: 'UPDATE_SESSION_META',
-    payload: { convId: handover.convId, archived: true }
+    type: 'GENERATE_HANDOVER',
+    payload: {
+      agentId: agent.value.id,
+      convId: agent.value.convId
+    }
   });
-  copyFeedback.value = '이 세션을 정리됨(보관) 상태로 전환했습니다.';
+}
+
+function archiveAndClearDesk() {
+  if (props.modalData.loading) return;
+  const name = agent.value.name || agent.value.id || '책상';
+  if (props.modalData.isWorking && !window.confirm(`'${name}' 작업이 실행 중입니다. 중단하고 정리할까요?`)) {
+    return;
+  }
+
+  if (isTaskDesk.value) {
+    emit('action', {
+      type: 'CLEAR_TASK_DESK',
+      payload: { deskId: agent.value.id, archiveSession: true }
+    });
+    emit('action', { type: 'CLOSE_MODAL' });
+    return;
+  }
+
+  const targetConvId = (props.modalData.handover && props.modalData.handover.convId) || agent.value.convId;
+  if (targetConvId) {
+    emit('action', {
+      type: 'UPDATE_SESSION_META',
+      payload: { convId: targetConvId, archived: true }
+    });
+  }
+  emit('action', {
+    type: 'START_NEW_SESSION_ON_DESK',
+    payload: { agentId: agent.value.id }
+  });
+  emit('action', { type: 'CLOSE_MODAL' });
 }
 
 async function copyText(text, label) {
@@ -79,10 +146,55 @@ async function copyText(text, label) {
 </script>
 
 <style lang="scss" scoped>
+.cleanup-choices {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
 
-.modal-desc {
-  font-size: 12px;
+.choice-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  padding: 12px 14px;
+  background-color: $bg-elevated;
+  border: 1px solid $border-strong;
+  border-radius: 6px;
+  text-align: left;
+  cursor: pointer;
+
+  &:hover:not(:disabled) {
+    background-color: $bg-hover;
+    border-color: $state-working;
+  }
+
+  &.is-archive:hover:not(:disabled) {
+    border-color: $navy-border;
+    background-color: $navy-accent;
+  }
+
+  &:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
+}
+
+.choice-title {
+  font-size: 13px;
+  font-weight: 700;
+  color: $text-primary;
+}
+
+.choice-desc {
+  font-size: 11.5px;
   color: $text-secondary;
+}
+
+.handover-result {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
 }
 
 .path-box {
@@ -114,23 +226,13 @@ async function copyText(text, label) {
   color: $text-primary;
   white-space: pre-wrap;
   word-break: break-word;
-  max-height: 340px;
+  max-height: 320px;
   overflow-y: auto;
 }
 
 .copy-feedback {
   font-size: 12px;
   color: $term-green;
-}
-
-.modal-footer {
-  padding: 10px 16px;
-  background-color: $bg-header;
-  border-top: 1px solid $border-subtle;
-  display: flex;
-  justify-content: center;
-  gap: 8px;
-  flex-wrap: wrap;
 }
 
 .btn {
@@ -141,11 +243,6 @@ async function copyText(text, label) {
   color: $text-primary;
   font-size: 12px;
   cursor: pointer;
-}
-
-.btn-sm {
-  padding: 4px 9px;
-  font-size: 11px;
 }
 
 .btn-primary {

@@ -33,7 +33,7 @@
         <!-- B안 스타일 터미널 상단 타이틀 바 -->
         <header class="terminal-header">
           <span class="window-title">
-            {{ store.providerCapabilities.cliLabel || 'agy-cli' }} — {{ currentAgent.name || currentAgent.id }} ({{ currentAgent.role }})
+            {{ store.providerCapabilities.cliLabel || 'agy-cli' }} — {{ currentAgent.name || currentAgent.id }}<template v-if="currentAgent.shelfName && currentAgent.sessionAlias && currentAgent.shelfName !== currentAgent.sessionAlias"> · {{ currentAgent.sessionAlias }}</template>
           </span>
           <div class="window-meta">
             <div ref="healthGuideRef" class="health-guide-wrap">
@@ -87,23 +87,14 @@
               세션 종료
             </button>
             <button
-              v-if="currentAgent.convId && !currentAgent.isTaskDesk"
+              v-if="currentAgent.convId || currentAgent.isTaskDesk"
               type="button"
-              :class="['header-handover-btn', { 'is-warn': healthMeta.level === 'warn' || healthMeta.level === 'danger' }]"
+              :class="['header-handover-btn', { 'is-warn': !currentAgent.isTaskDesk && (healthMeta.level === 'warn' || healthMeta.level === 'danger') }]"
               :disabled="store.handoverLoading"
-              title="현재 세션을 HANDOVER.md 인수인계서로 정리"
-              @click="handleAction({ type: 'GENERATE_HANDOVER', payload: { agentId: currentAgent.id, convId: currentAgent.convId } })"
+              title="인수인계서 생성 또는 세션 보관"
+              @click="handleAction({ type: 'OPEN_DESK_CLEANUP' })"
             >
-              {{ store.handoverLoading ? '정리 중...' : '세션 정리' }}
-            </button>
-            <button
-              v-if="currentAgent.isTaskDesk"
-              type="button"
-              class="header-clear-desk-btn"
-              title="완료된 업무 책상을 오피스에서 치우기"
-              @click="clearSelectedTaskDesk"
-            >
-              치우기
+              {{ store.handoverLoading ? '처리 중...' : '책상 치우기' }}
             </button>
           </div>
         </header>
@@ -121,33 +112,9 @@
               <span :class="['chip-dot', `state-${(agent.state || 'IDLE').toLowerCase()}`]"></span>
               <span>{{ agent.name }}</span>
             </button>
-
-            <div v-if="showNewTaskInput" class="new-task-inline">
-              <input
-                ref="newTaskInputRef"
-                v-model="newTaskTitle"
-                type="text"
-                class="new-task-input"
-                maxlength="40"
-                placeholder="업무 이름"
-                @keydown.enter="submitNewTaskDesk"
-                @keydown.esc="cancelNewTaskInput"
-              />
-              <button type="button" class="new-task-confirm-btn" @click="submitNewTaskDesk">생성</button>
-              <button type="button" class="new-task-cancel-btn" @click="cancelNewTaskInput">취소</button>
-            </div>
-            <button
-              v-else
-              type="button"
-              class="agent-chip new-task-add-btn"
-              title="독립된 새 업무 책상 추가"
-              @click="openNewTaskInput"
-            >
-              + 새 업무
-            </button>
           </div>
 
-          <div v-if="!currentAgent.isDynamicWorker && !currentAgent.isTaskDesk" class="session-mapper">
+          <div v-if="!currentAgent.isDynamicWorker" class="session-mapper">
             <select v-model="selectedMapConvId" class="map-select">
               <option value="">세션 선택...</option>
               <optgroup
@@ -179,6 +146,15 @@
               @click="applyManualMapping"
             >
               연결
+            </button>
+            <button
+              type="button"
+              class="map-btn is-new-session"
+              :disabled="isCurrentAgentWorking"
+              title="현재 책상에서 새 세션 시작"
+              @click="startNewSessionOnCurrentDesk"
+            >
+              + 새 세션
             </button>
           </div>
         </div>
@@ -259,9 +235,6 @@ const isDraggingH = ref(false);
 const leftWidthPct = ref(readNumberStorage(STORAGE_LEFT_W, 50, 28, 72));
 const topHeightPct = ref(readNumberStorage(STORAGE_TOP_H, 60, 35, 80));
 const selectedMapConvId = ref('');
-const showNewTaskInput = ref(false);
-const newTaskTitle = ref('');
-const newTaskInputRef = ref(null);
 
 const currentAgent = computed(() => store.selectedAgent || {
   id: 'Master',
@@ -306,9 +279,8 @@ function normalizeWsPath(rawPath) {
 
 function formatSessionOptionLabel(s) {
   const working = s.isWorking ? '[작업중] ' : '';
-  const role = `[${s.role || '미할당'}] `;
-  const title = (s.alias || s.titlePreview || '').slice(0, 22);
-  return `${working}${role}${s.convId.slice(0, 8)} (${s.fileSizeMB}MB) - ${title}`;
+  const title = (s.alias || s.titlePreview || s.convId.slice(0, 8)).slice(0, 26);
+  return `${working}${title} (${s.fileSizeMB}MB · ${s.convId.slice(0, 6)})`;
 }
 
 const sessionGroups = computed(() => {
@@ -377,6 +349,7 @@ const chatPanelData = computed(() => ({
   activeStream: store.activeStream,
   rawStreamLogs: store.activeRawStreamLogs,
   targetWorkspace: store.targetWorkspace,
+  skills: store.skills,
   cliCommand: (store.providerCapabilities && store.providerCapabilities.cliCommand) || 'agy',
   errorExplainMode: store.errorExplainMode,
   errorExplanations: store.errorExplanations,
@@ -405,6 +378,9 @@ const modelGuideModalData = computed(() => ({
 
 const handoverModalData = computed(() => ({
   visible: store.activeModal === 'handover',
+  agent: currentAgent.value,
+  isWorking: isCurrentAgentWorking.value,
+  loading: store.handoverLoading,
   handover: store.handoverResult
 }));
 
@@ -527,27 +503,12 @@ function toggleHealthGuide() {
   showHealthGuide.value = !showHealthGuide.value;
 }
 
-function openNewTaskInput() {
-  showNewTaskInput.value = true;
-  newTaskTitle.value = '';
-  nextTick(() => {
-    if (newTaskInputRef.value) newTaskInputRef.value.focus();
-  });
-}
-
-function cancelNewTaskInput() {
-  showNewTaskInput.value = false;
-  newTaskTitle.value = '';
-}
-
-async function submitNewTaskDesk() {
-  const title = newTaskTitle.value.trim();
-  if (!title) return;
-  showNewTaskInput.value = false;
-  newTaskTitle.value = '';
+async function startNewSessionOnCurrentDesk() {
+  const ag = currentAgent.value;
+  if (!ag || !ag.id || isCurrentAgentWorking.value) return;
   await store.dispatchAction({
-    type: 'CREATE_TASK_DESK',
-    payload: { title, defaultTab: 'workflow' }
+    type: 'START_NEW_SESSION_ON_DESK',
+    payload: { agentId: ag.id }
   });
 }
 
@@ -1003,53 +964,6 @@ body,
   }
 }
 
-.new-task-add-btn {
-  border-style: dashed;
-  border-color: $navy-border;
-  color: $term-blue;
-}
-
-.new-task-inline {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-}
-
-.new-task-input {
-  width: 120px;
-  height: 24px;
-  padding: 0 7px;
-  background-color: $bg-input;
-  border: 1px solid $navy-border;
-  border-radius: 4px;
-  color: $text-primary;
-  font-size: 11px;
-  outline: none;
-}
-
-.new-task-confirm-btn,
-.new-task-cancel-btn {
-  height: 24px;
-  padding: 0 8px;
-  border-radius: 4px;
-  border: 1px solid $border-strong;
-  background-color: $bg-elevated;
-  color: $text-secondary;
-  font-size: 11px;
-  cursor: pointer;
-
-  &:hover {
-    color: $text-primary;
-    background-color: $bg-hover;
-  }
-}
-
-.new-task-confirm-btn {
-  background-color: $navy-accent;
-  border-color: $navy-border;
-  color: $text-primary;
-}
-
 .chip-dot {
   width: 7px;
   height: 7px;
@@ -1096,8 +1010,22 @@ body,
   font-size: 11px;
   cursor: pointer;
 
-  &:hover {
+  &:hover:not(:disabled) {
     background-color: $bg-hover;
+  }
+
+  &.is-new-session {
+    border-color: $navy-border;
+    background-color: $navy-accent;
+
+    &:hover:not(:disabled) {
+      background-color: $navy-accent-hover;
+    }
+  }
+
+  &:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
   }
 }
 
