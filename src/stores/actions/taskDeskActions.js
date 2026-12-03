@@ -20,6 +20,7 @@ export async function handleTaskDeskAction(type, payload, ctx) {
     rawStreamLogsByAgent,
     submittingByAgent,
     naverDraftStateByAgent,
+    instagramDraftStateByAgent,
     officeAgents,
     promptPrefs,
     activeSessionMessages,
@@ -162,6 +163,7 @@ export async function handleTaskDeskAction(type, payload, ctx) {
         omitKey(rawStreamLogsByAgent);
         omitKey(submittingByAgent);
         omitKey(naverDraftStateByAgent);
+        omitKey(instagramDraftStateByAgent);
 
         if (data.desk && data.desk.wasReset) {
           const resetDesk = data.desk;

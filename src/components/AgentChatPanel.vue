@@ -414,6 +414,7 @@ import { formatTokens, toLocalDateKey } from '@/utils/formatters';
 import { makeErrorKey, translateErrorByRules } from '@/utils/errorHints';
 import { readNumberStorage, writeStorage } from '@/utils/storage';
 import { parseBlogDraft } from '@/utils/blogDraftParser';
+import { parseInstagramDraft } from '@/utils/instagramDraftParser';
 import { parseDelegationBlocks, parseAgentAdditionBlocks, buildDetailsFromRole } from '../../shared/teamBuilder.mjs';
 
 const props = defineProps({
@@ -671,6 +672,18 @@ const latestBlogDraft = computed(() => {
   return null;
 });
 
+const latestInstagramDraft = computed(() => {
+  const list = chatMessages.value;
+  const photos = (props.panelData && props.panelData.workflowPhotos) || [];
+  for (let i = list.length - 1; i >= 0; i--) {
+    const msg = list[i];
+    if (!msg || msg.role === 'user' || msg.isError || !msg.content) continue;
+    const parsed = parseInstagramDraft(msg.content, photos);
+    if (parsed) return parsed;
+  }
+  return null;
+});
+
 const workflowFormData = computed(() => ({
   agentId: (props.panelData.agent && props.panelData.agent.id) || '',
   draft: (props.panelData && props.panelData.workflowForm) || {},
@@ -680,7 +693,9 @@ const workflowFormData = computed(() => ({
   uploadingAttachments: Boolean(props.panelData.uploadingAttachments),
   isBusy: Boolean(props.panelData.isBusy),
   latestBlogDraft: latestBlogDraft.value,
-  naverDraftState: props.panelData.naverDraftState || { loading: false, message: '', error: '', needsLogin: false }
+  latestInstagramDraft: latestInstagramDraft.value,
+  naverDraftState: props.panelData.naverDraftState || { loading: false, message: '', error: '', needsLogin: false },
+  instagramDraftState: props.panelData.instagramDraftState || { loading: false, message: '', error: '', needsLogin: false }
 }));
 
 const sessionTokenBarData = computed(() => ({

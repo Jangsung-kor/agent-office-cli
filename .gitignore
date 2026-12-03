@@ -21,6 +21,7 @@ HANDOVER.draft.md
 handovers/
 .agent-office-uploads/
 .agent-office-naver-profile/
+.agent-office-instagram-profile/
 *.log
 
 # Environment files

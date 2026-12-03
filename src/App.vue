@@ -359,7 +359,8 @@ const chatPanelData = computed(() => ({
   workflowPhotos: store.workflowPhotosByAgent[currentAgent.value.id] || [],
   uploadingAttachments: Boolean(store.uploadingAttachmentsByAgent[currentAgent.value.id]),
   isBusy: Boolean(store.submittingByAgent[currentAgent.value.id] || currentAgent.value.state === 'WORKING'),
-  naverDraftState: store.naverDraftStateByAgent[currentAgent.value.id] || store.naverDraftState
+  naverDraftState: store.naverDraftStateByAgent[currentAgent.value.id] || store.naverDraftState,
+  instagramDraftState: store.instagramDraftStateByAgent[currentAgent.value.id] || store.instagramDraftState
 }));
 
 const providerScreenData = computed(() => ({

@@ -1,7 +1,7 @@
 # agent-office-cli 작업 인수인계서 (HANDOVER)
 
 - **최종 갱신일**: 2026-12-03
-- **최신 반영**: 서재 - 책상 - 세션 아키텍처 전환 · 단일 대표 이름 원칙 · `.md` 공용 스타일 · 작업 폼/세션 UX 정비
+- **최신 반영**: 인스타그램 게시글 작업 폼(1~3단계) · 서재 - 책상 - 세션 아키텍처 전환 · 단일 대표 이름 원칙 · `.md` 공용 스타일
 - **프로젝트**: `agent-office-cli` (Vue 3 + Vite 4 + Node.js HTTP/SSE Bridge)
 - **관련 문서**: [AGENTS.md](./AGENTS.md) · [SPEC.md](./SPEC.md) · [GUIDE.md](./GUIDE.md) · [docs/roadmap/README.md](./docs/roadmap/README.md)
 
@@ -16,11 +16,22 @@
 3. **Codex 토큰 일자별(`byDate`) 증분 합산 원칙**
    - Codex `token_count` 이벤트의 `total_token_usage`는 세션 누적값이므로, 일자별 버킷(`byDate`) 집계 시 반드시 직전 이벤트 대비 증가분(delta)만 누적해 중복 합산을 방지합니다([server/providers/codexProvider.js](./server/providers/codexProvider.js)).
 4. **로컬 런타임 산출물 Git 제외**
-   - `office_config.json`, `office_state*.json`, `office_mapping*.json`, `office_sessions_meta*.json`, `office_tasks*.json`, `HANDOVER.draft.md`, `handovers/`, `.agent-office-uploads/`, `.agent-office-naver-profile/`는 로컬 전용 산출물로 [.gitignore](./.gitignore)에서 제외합니다.
+   - `office_config.json`, `office_state*.json`, `office_mapping*.json`, `office_sessions_meta*.json`, `office_tasks*.json`, `HANDOVER.draft.md`, `handovers/`, `.agent-office-uploads/`, `.agent-office-naver-profile/`, `.agent-office-instagram-profile/`는 로컬 전용 산출물로 [.gitignore](./.gitignore)에서 제외합니다.
 
 ---
 
 ## 2. 최근 구현 및 해결 이력
+
+### 2026-12-03: 인스타그램 피드 게시글 작업 폼(1~3단계) · 멀티 템플릿 확장
+- **내장 스킬 및 멀티 템플릿 빌더 (1단계)**:
+  - [.agents/skills/instagram-post/SKILL.md](./.agents/skills/instagram-post/SKILL.md) 신설(`<instagram-post>` 명시 호출, 사진 1~10장 캐러셀, 이모지 배제 원칙, 4개 고정 섹션 출력).
+  - [src/utils/workflowPromptBuilder.js](./src/utils/workflowPromptBuilder.js)에 `INSTAGRAM_TONE_OPTIONS`, `getWorkflowTemplateMeta`, `buildInstagramPostPrompt`, `buildWorkflowPrompt` 추가 및 `WORKFLOW_TEMPLATES` 멀티 템플릿 메타(블로그 30장 / 인스타 10장) 일반화.
+- **인스타 전용 파서 & 미리보기 카드 (2단계)**:
+  - [src/utils/instagramDraftParser.js](./src/utils/instagramDraftParser.js), [src/components/AgentInstagramPreviewCard.vue](./src/components/AgentInstagramPreviewCard.vue) 신설 (캐러셀 슬라이드 순서 썸네일 스트립·1번 커버 배지·2,200자 글자 수 체크·`캡션 복사`/`태그 복사`/`전체 복사`·한 줄 수정 루프).
+  - [AgentWorkflowFormTab.vue](./src/components/AgentWorkflowFormTab.vue), [AgentChatPanel.vue](./src/components/AgentChatPanel.vue)에 템플릿별 동적 폼(라벨/말투/사진 상한/초과 안내) 및 미리보기 카드 분기 연결.
+- **로컬 Chrome 반자동 업로드 준비 & 순차 Lock (3단계)**:
+  - [server/integrations/instagramDraftLock.js](./server/integrations/instagramDraftLock.js), [server/integrations/instagramPostDraft.js](./server/integrations/instagramPostDraft.js), [server/routes/integrationRoutes.js](./server/routes/integrationRoutes.js)에 `.agent-office-instagram-profile/` 기반 FIFO 순차 Lock 및 `GET /api/integrations/instagram/status`, `POST /api/integrations/instagram/login`, `POST /api/integrations/instagram/prepare` 추가 (사진 최대 10장·캡션 입력까지만 자동화, 최종 `[공유하기]`는 사용자 직접 클릭, 로그인/2FA/보안 확인 시 자동 우회 없이 사용자 안내).
+  - [officeStore.js](./src/stores/officeStore.js), [mediaAndPreviewActions.js](./src/stores/actions/mediaAndPreviewActions.js), [taskDeskActions.js](./src/stores/actions/taskDeskActions.js), [App.vue](./src/App.vue), [AgentInstagramPreviewCard.vue](./src/components/AgentInstagramPreviewCard.vue)에 책상별 `instagramDraftStateByAgent` 및 `[인스타 로그인 창 열기]`/`[인스타 업로드 준비]` 버튼 연결.
 
 ### 2026-12-03: 서재 - 책상 - 세션 아키텍처 전환 · 단일 대표 이름 · UX 정비
 - **서재(영속 지식) - 책상(공유 작업대) - 세션(실행 작업자) 3계층 전환**:

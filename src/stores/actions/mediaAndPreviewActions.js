@@ -16,6 +16,8 @@ export async function handleMediaAndPreviewAction(type, payload, ctx) {
     uploadingAttachmentsByAgent,
     naverDraftState,
     naverDraftStateByAgent,
+    instagramDraftState,
+    instagramDraftStateByAgent,
     lastError
   } = ctx;
 
@@ -24,6 +26,16 @@ export async function handleMediaAndPreviewAction(type, payload, ctx) {
     if (agentId && naverDraftStateByAgent) {
       naverDraftStateByAgent.value = {
         ...naverDraftStateByAgent.value,
+        [agentId]: nextState
+      };
+    }
+  };
+
+  const setInstagramState = (agentId, nextState) => {
+    if (instagramDraftState) instagramDraftState.value = nextState;
+    if (agentId && instagramDraftStateByAgent) {
+      instagramDraftStateByAgent.value = {
+        ...instagramDraftStateByAgent.value,
         [agentId]: nextState
       };
     }
@@ -273,6 +285,80 @@ export async function handleMediaAndPreviewAction(type, payload, ctx) {
           loading: false,
           message: '',
           error: (err && err.message) || '네이버 임시저장 요청 오류',
+          needsLogin: false
+        });
+      }
+      return true;
+    }
+    case 'OPEN_INSTAGRAM_LOGIN': {
+      const targetAgentId = (payload && payload.agentId) || selectedAgentId.value;
+      setInstagramState(targetAgentId, { loading: true, message: '', error: '', needsLogin: false });
+      try {
+        const res = await fetch('/api/integrations/instagram/login', { method: 'POST' });
+        const data = await readJsonResponse(res, '인스타그램 로그인 창 열기');
+        if (!res.ok || !data.ok) {
+          setInstagramState(targetAgentId, {
+            loading: false,
+            message: '',
+            error: (data && data.error) || '인스타그램 로그인 창 실행 실패',
+            needsLogin: true
+          });
+        } else {
+          setInstagramState(targetAgentId, {
+            loading: false,
+            message: data.message || 'Chrome 창에서 인스타그램 로그인을 완료해 주세요.',
+            error: '',
+            needsLogin: false
+          });
+        }
+      } catch (err) {
+        setInstagramState(targetAgentId, {
+          loading: false,
+          message: '',
+          error: (err && err.message) || '인스타그램 로그인 창 호출 오류',
+          needsLogin: true
+        });
+      }
+      return true;
+    }
+    case 'PREPARE_INSTAGRAM_POST': {
+      const targetAgentId = (payload && payload.agentId) || selectedAgentId.value;
+      const caption = String((payload && payload.caption) || '').trim();
+      const photoPaths = Array.isArray(payload && payload.photoPaths) ? payload.photoPaths : [];
+      setInstagramState(targetAgentId, {
+        loading: true,
+        message: 'Chrome에서 인스타그램 업로드 준비 중 (다른 작업 시 대기 후 순차 실행)...',
+        error: '',
+        needsLogin: false
+      });
+      try {
+        const res = await fetch('/api/integrations/instagram/prepare', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ caption, photoPaths })
+        });
+        const data = await readJsonResponse(res, '인스타그램 업로드 준비');
+        if (!res.ok || !data.ok) {
+          setInstagramState(targetAgentId, {
+            loading: false,
+            message: '',
+            error: (data && data.error) || '인스타그램 업로드 준비 실패',
+            needsLogin: Boolean(data && data.needsLogin)
+          });
+        } else {
+          const queuedNote = data.queueMeta && data.queueMeta.queued ? ' (순차 대기열 처리 완료)' : '';
+          setInstagramState(targetAgentId, {
+            loading: false,
+            message: `${data.message || '인스타그램 업로드 준비 완료'}${queuedNote}`,
+            error: '',
+            needsLogin: false
+          });
+        }
+      } catch (err) {
+        setInstagramState(targetAgentId, {
+          loading: false,
+          message: '',
+          error: (err && err.message) || '인스타그램 업로드 준비 요청 오류',
           needsLogin: false
         });
       }

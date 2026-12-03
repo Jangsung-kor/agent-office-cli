@@ -13,7 +13,7 @@
       <label class="wf-select-group">
         <span class="wf-label">말투</span>
         <select v-model="selectedTone" class="wf-select" :disabled="formData.isBusy">
-          <option v-for="t in BLOG_TONE_OPTIONS" :key="t.id" :value="t.id">
+          <option v-for="t in toneOptions" :key="t.id" :value="t.id">
             {{ t.label }}
           </option>
         </select>
@@ -40,25 +40,25 @@
     </div>
 
     <div class="wf-field">
-      <label class="wf-field-label" for="wf-guideline">가이드라인</label>
+      <label class="wf-field-label" for="wf-guideline">{{ currentTemplateMeta.guidelineLabel }}</label>
       <textarea
         id="wf-guideline"
         v-model="guideline"
         class="wf-textarea"
         rows="5"
         :disabled="formData.isBusy"
-        placeholder="업체 가이드라인(키워드·글자 수·필수 조건) 붙여넣기"
+        :placeholder="currentTemplateMeta.guidelinePlaceholder"
       ></textarea>
     </div>
 
     <div class="wf-field">
       <div class="wf-field-head">
-        <span class="wf-field-label">방문 사진 ({{ attachments.length }}/{{ MAX_WORKFLOW_PHOTOS }})</span>
+        <span class="wf-field-label">{{ currentTemplateMeta.photosLabel }} ({{ attachments.length }}/{{ maxWorkflowPhotos }})</span>
         <div class="wf-photo-actions">
           <button
             type="button"
             class="wf-btn-sub"
-            :disabled="formData.isBusy || formData.uploadingAttachments || attachments.length >= MAX_WORKFLOW_PHOTOS"
+            :disabled="formData.isBusy || formData.uploadingAttachments || attachments.length >= maxWorkflowPhotos"
             @click="triggerPhotoPicker"
           >
             {{ formData.uploadingAttachments ? '업로드 중...' : '사진 추가' }}
@@ -73,6 +73,10 @@
             초기화
           </button>
         </div>
+      </div>
+
+      <div v-if="attachments.length > maxWorkflowPhotos" class="wf-photo-over-warn">
+        현재 템플릿은 최대 {{ maxWorkflowPhotos }}장까지 반영됩니다. 앞쪽 {{ maxWorkflowPhotos }}장 기준으로 작성됩니다.
       </div>
 
       <input
@@ -92,7 +96,7 @@
         @drop.prevent="onPhotoDrop"
       >
         <div v-if="attachments.length === 0" class="wf-drop-empty">
-          사진을 드래그하거나 [사진 추가]로 첨부 (최대 {{ MAX_WORKFLOW_PHOTOS }}장)
+          사진을 드래그하거나 [사진 추가]로 첨부 (최대 {{ maxWorkflowPhotos }}장)
         </div>
         <div v-else class="wf-photo-chips">
           <span v-for="(file, idx) in attachments" :key="file.path" class="wf-photo-chip">
@@ -119,14 +123,14 @@
     </div>
 
     <div class="wf-field">
-      <label class="wf-field-label" for="wf-memo">한 줄 메모 (선택)</label>
+      <label class="wf-field-label" for="wf-memo">{{ currentTemplateMeta.memoLabel }}</label>
       <input
         id="wf-memo"
         v-model="memo"
         type="text"
         class="wf-input"
         :disabled="formData.isBusy"
-        placeholder="맛·분위기·주차 등 실제 체험 포인트"
+        :placeholder="currentTemplateMeta.memoPlaceholder"
       />
     </div>
 
@@ -150,8 +154,18 @@
       </button>
     </div>
 
+    <AgentInstagramPreviewCard
+      v-if="selectedTemplate === 'instagram-post' && formData.latestInstagramDraft"
+      :draft="formData.latestInstagramDraft"
+      :agent-id="formData.agentId"
+      :is-busy="formData.isBusy"
+      :attachments="attachments"
+      :instagram-draft-state="formData.instagramDraftState"
+      @action="onPreviewAction"
+    />
+
     <AgentBlogPreviewCard
-      v-if="formData.latestBlogDraft"
+      v-else-if="selectedTemplate === 'naver-experience-blog' && formData.latestBlogDraft"
       :draft="formData.latestBlogDraft"
       :agent-id="formData.agentId"
       :is-busy="formData.isBusy"
@@ -164,13 +178,12 @@
 <script setup>
 import { ref, computed } from 'vue';
 import AgentBlogPreviewCard from '@/components/AgentBlogPreviewCard.vue';
+import AgentInstagramPreviewCard from '@/components/AgentInstagramPreviewCard.vue';
 import {
-  BLOG_TONE_OPTIONS,
   WORKFLOW_TEMPLATES,
-  buildExperienceBlogPrompt
+  getWorkflowTemplateMeta,
+  buildWorkflowPrompt
 } from '@/utils/workflowPromptBuilder';
-
-const MAX_WORKFLOW_PHOTOS = 30;
 
 const props = defineProps({
   formData: {
@@ -194,11 +207,26 @@ const patchDraft = (patch) => {
 
 const selectedTemplate = computed({
   get: () => draft.value.templateId || WORKFLOW_TEMPLATES[0].id,
-  set: templateId => patchDraft({ templateId })
+  set: templateId => {
+    const nextMeta = getWorkflowTemplateMeta(templateId);
+    const curTone = draft.value.tone;
+    const validTone = nextMeta.tones.some(t => t.id === curTone)
+      ? curTone
+      : nextMeta.tones[0].id;
+    patchDraft({ templateId, tone: validTone });
+  }
 });
 
+const currentTemplateMeta = computed(() => getWorkflowTemplateMeta(selectedTemplate.value));
+const toneOptions = computed(() => currentTemplateMeta.value.tones || []);
+const maxWorkflowPhotos = computed(() => Number(currentTemplateMeta.value.maxPhotos) || 30);
+
 const selectedTone = computed({
-  get: () => draft.value.tone || BLOG_TONE_OPTIONS[0].id,
+  get: () => {
+    const cur = draft.value.tone;
+    if (cur && toneOptions.value.some(t => t.id === cur)) return cur;
+    return (toneOptions.value[0] && toneOptions.value[0].id) || 'friendly';
+  },
   set: tone => patchDraft({ tone })
 });
 
@@ -254,7 +282,7 @@ function uploadPhotoFiles(fileList) {
       agentId: props.formData.agentId,
       target: 'workflow',
       files,
-      maxFiles: MAX_WORKFLOW_PHOTOS
+      maxFiles: maxWorkflowPhotos.value
     }
   });
 }
@@ -307,7 +335,7 @@ function onPreviewAction(action) {
 
 function submitWorkflow() {
   if (!canSubmit.value) return;
-  const prompt = buildExperienceBlogPrompt({
+  const prompt = buildWorkflowPrompt(selectedTemplate.value, {
     guideline: guideline.value,
     tone: selectedTone.value,
     memo: memo.value,
@@ -556,6 +584,11 @@ function submitWorkflow() {
     opacity: 0.5;
     cursor: not-allowed;
   }
+}
+
+.wf-photo-over-warn {
+  font-size: 11px;
+  color: $term-yellow;
 }
 
 .wf-btn-danger {
