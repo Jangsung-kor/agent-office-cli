@@ -17,7 +17,7 @@ if (Test-Path $stageDir) { Remove-Item $stageDir -Recurse -Force }
 if (Test-Path $zipPath) { Remove-Item $zipPath -Force }
 New-Item -ItemType Directory -Path $stageDir -Force | Out-Null
 
-$copyDirs = @('server', 'shared', 'src', 'dist', 'scripts', 'tests')
+$copyDirs = @('.agents', 'server', 'shared', 'src', 'dist', 'scripts', 'tests')
 foreach ($dir in $copyDirs) {
   $src = Join-Path $root $dir
   if (Test-Path $src) {
@@ -25,7 +25,7 @@ foreach ($dir in $copyDirs) {
   }
 }
 
-$copyFiles = @('package.json', 'package-lock.json', 'vite.config.js', 'index.html', '.gitignore', 'README.md')
+$copyFiles = @('package.json', 'yarn.lock', 'vite.config.js', 'index.html', '.gitignore', '.gitattributes', 'README.md', 'AGENTS.md', 'HANDOVER.md')
 foreach ($file in $copyFiles) {
   $src = Join-Path $root $file
   if (Test-Path $src) {

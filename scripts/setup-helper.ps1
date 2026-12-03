@@ -17,13 +17,17 @@ if ($Action -eq 'sync-zip') {
     Expand-Archive -Path $tmpZip -DestinationPath $tmpDir -Force
     $inner = Get-ChildItem -Path $tmpDir -Directory | Select-Object -First 1
     if ($inner) {
-      foreach ($d in @('server', 'shared', 'src', 'scripts', 'tests')) {
+      foreach ($d in @('.agents', 'server', 'shared', 'src', 'scripts', 'tests')) {
         $s = Join-Path $inner.FullName $d
         if (Test-Path $s) {
-          Copy-Item $s -Destination (Join-Path $RootDir $d) -Recurse -Force
+          $destDir = Join-Path $RootDir $d
+          if (-not (Test-Path $destDir)) {
+            New-Item -ItemType Directory -Path $destDir -Force | Out-Null
+          }
+          Copy-Item (Join-Path $s '*') -Destination $destDir -Recurse -Force
         }
       }
-      foreach ($f in @('package.json', 'package-lock.json', 'vite.config.js', 'index.html', '.gitignore', 'README.md', 'AGENTS.md', 'HANDOVER.md')) {
+      foreach ($f in @('package.json', 'yarn.lock', 'vite.config.js', 'index.html', '.gitignore', '.gitattributes', 'README.md', 'AGENTS.md', 'HANDOVER.md')) {
         $sf = Join-Path $inner.FullName $f
         if (Test-Path $sf) {
           Copy-Item $sf -Destination (Join-Path $RootDir $f) -Force
