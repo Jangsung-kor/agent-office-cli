@@ -10,6 +10,7 @@ export async function handleMediaAndPreviewAction(type, payload, ctx) {
     selectedAgentId,
     selectedAgent,
     filePreview,
+    mobileUploadSession,
     sessionPreview,
     attachmentsByAgent,
     workflowPhotosByAgent,
@@ -382,6 +383,84 @@ export async function handleMediaAndPreviewAction(type, payload, ctx) {
       } catch (err) {
         lastError.value = (err && err.message) || '스킬 설치 중 오류 발생';
       }
+      return true;
+    }
+    case 'OPEN_MOBILE_UPLOAD_QR':
+    case 'SWITCH_MOBILE_UPLOAD_IP': {
+      const targetAgentId = (payload && payload.agentId)
+        || (mobileUploadSession && mobileUploadSession.value && mobileUploadSession.value.agentId)
+        || selectedAgentId.value
+        || '';
+      const maxPhotos = Number((payload && payload.maxPhotos)
+        || (mobileUploadSession && mobileUploadSession.value && mobileUploadSession.value.maxPhotos)
+        || 30);
+      const preferredIp = String((payload && payload.preferredIp) || '').trim();
+      if (mobileUploadSession) {
+        mobileUploadSession.value = {
+          ...mobileUploadSession.value,
+          open: true,
+          loading: true,
+          agentId: targetAgentId,
+          maxPhotos,
+          error: ''
+        };
+      }
+      try {
+        const res = await fetch('/api/mobile-upload/start', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ agentId: targetAgentId, maxPhotos, preferredIp })
+        });
+        const data = await readJsonResponse(res, '모바일 QR 업로드 준비');
+        if (!res.ok || !data.ok) {
+          if (mobileUploadSession) {
+            mobileUploadSession.value = {
+              ...mobileUploadSession.value,
+              loading: false,
+              error: (data && data.error) || 'QR 업로드 서버 시작 실패'
+            };
+          }
+        } else if (mobileUploadSession) {
+          mobileUploadSession.value = {
+            open: true,
+            loading: false,
+            agentId: targetAgentId,
+            maxPhotos,
+            url: data.url || '',
+            qrDataUrl: data.qrDataUrl || '',
+            lanIp: data.lanIp || '',
+            candidates: Array.isArray(data.candidates) ? data.candidates : [],
+            port: data.port || 0,
+            expiresAtIso: data.expiresAtIso || '',
+            receivedCount: Number(data.receivedCount) || 0,
+            error: ''
+          };
+        }
+      } catch (err) {
+        if (mobileUploadSession) {
+          mobileUploadSession.value = {
+            ...mobileUploadSession.value,
+            loading: false,
+            error: (err && err.message) || 'QR 업로드 서버 호출 오류'
+          };
+        }
+      }
+      return true;
+    }
+    case 'CLOSE_MOBILE_UPLOAD_QR': {
+      if (mobileUploadSession) {
+        mobileUploadSession.value = {
+          ...mobileUploadSession.value,
+          open: false,
+          loading: false,
+          url: '',
+          qrDataUrl: '',
+          error: ''
+        };
+      }
+      try {
+        await fetch('/api/mobile-upload/stop', { method: 'POST' });
+      } catch (_) {}
       return true;
     }
     default:

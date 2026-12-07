@@ -206,6 +206,10 @@
       :session-data="sessionModalData"
       @action="handleAction"
     />
+    <MobileUploadQrModal
+      :qr-data="store.mobileUploadSession"
+      @action="handleAction"
+    />
   </div>
 </template>
 
@@ -224,6 +228,7 @@ import HandoverModal from '@/components/HandoverModal.vue';
 import TeamRosterModal from '@/components/TeamRosterModal.vue';
 import TokenUsageModal from '@/components/TokenUsageModal.vue';
 import SessionManagerModal from '@/components/SessionManagerModal.vue';
+import MobileUploadQrModal from '@/components/MobileUploadQrModal.vue';
 
 const STORAGE_LEFT_W = 'agent_office_cli_left_w';
 const STORAGE_TOP_H = 'agent_office_cli_top_h';

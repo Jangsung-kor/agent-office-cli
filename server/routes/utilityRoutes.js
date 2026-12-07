@@ -1,6 +1,11 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const {
+  startMobileUploadSession,
+  stopMobileUploadSession,
+  getMobileUploadStatus
+} = require('../mobileUploadServer');
 const { translateErrorByRules, explainErrorWithProvider } = require('../errorTranslator');
 
 function copyDirRecursiveSync(srcDir, destDir) {
@@ -31,6 +36,7 @@ async function handleUtilityRoutes(req, res, urlPath, ctx) {
     resolveAgentWorkspace,
     getActiveProvider,
     broadcastSnapshot,
+    broadcastSseEvent,
     readRequestBody,
     sendJson
   } = ctx;
@@ -355,8 +361,56 @@ async function handleUtilityRoutes(req, res, urlPath, ctx) {
     return true;
   }
 
+  // 10-5. 아이폰 QR 직통 사진 업로드 임시 서버 제어 (127.0.0.1 로컬 전용 제어 API)
+  if (req.method === 'POST' && urlPath === '/api/mobile-upload/start') {
+    try {
+      const body = await readRequestBody(req);
+      const agentId = typeof body.agentId === 'string' ? body.agentId.trim() : '';
+      const maxPhotos = Number(body.maxPhotos) || 30;
+      const preferredIp = typeof body.preferredIp === 'string' ? body.preferredIp.trim() : '';
+      const targetWs = (agentId && typeof isValidAgentId === 'function' && isValidAgentId(agentId))
+        ? resolveAgentWorkspace(agentId)
+        : getTargetWorkspace();
+      const result = await startMobileUploadSession({
+        agentId,
+        targetWorkspace: targetWs || PROJECT_ROOT,
+        maxPhotos,
+        preferredIp,
+        onFileUploaded: (targetAgentId, fileMeta, receivedCount) => {
+          if (typeof broadcastSseEvent === 'function') {
+            broadcastSseEvent('workflow_photos_added', {
+              agentId: targetAgentId,
+              file: fileMeta,
+              receivedCount
+            });
+          }
+        }
+      });
+      sendJson(res, 200, result);
+    } catch (e) {
+      sendJson(res, 400, { ok: false, error: e.message });
+    }
+    return true;
+  }
+
+  if (req.method === 'POST' && urlPath === '/api/mobile-upload/stop') {
+    try {
+      await stopMobileUploadSession();
+      sendJson(res, 200, { ok: true, active: false });
+    } catch (e) {
+      sendJson(res, 400, { ok: false, error: e.message });
+    }
+    return true;
+  }
+
+  if (req.method === 'GET' && urlPath === '/api/mobile-upload/status') {
+    sendJson(res, 200, getMobileUploadStatus());
+    return true;
+  }
+
   // 11. 안전 종료
   if (req.method === 'POST' && urlPath === '/api/shutdown') {
+    await stopMobileUploadSession();
     sendJson(res, 200, { ok: true });
     setTimeout(() => process.exit(0), 100);
     return true;

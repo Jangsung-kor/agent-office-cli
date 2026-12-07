@@ -1703,6 +1703,7 @@ const server = http.createServer(async (req, res) => {
     resolveAgentWorkspace,
     getActiveProvider,
     broadcastSnapshot,
+    broadcastSseEvent,
     readRequestBody,
     sendJson
   })) {

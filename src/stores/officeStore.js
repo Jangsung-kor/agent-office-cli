@@ -95,6 +95,20 @@ export const useOfficeStore = defineStore('office', () => {
   const errorExplainMode = ref(readStorage(STORAGE_ERROR_MODE_KEY, 'raw') === 'friendly' ? 'friendly' : 'raw');
   const errorExplanations = ref({});
   const filePreview = ref(createEmptyFilePreview());
+  const mobileUploadSession = ref({
+    open: false,
+    loading: false,
+    agentId: '',
+    maxPhotos: 30,
+    url: '',
+    qrDataUrl: '',
+    lanIp: '',
+    candidates: [],
+    port: 0,
+    expiresAtIso: '',
+    receivedCount: 0,
+    error: ''
+  });
   const naverDraftState = ref({ loading: false, message: '', error: '', needsLogin: false });
   const naverDraftStateByAgent = ref({});
   const instagramDraftState = ref({ loading: false, message: '', error: '', needsLogin: false });
@@ -472,6 +486,31 @@ export const useOfficeStore = defineStore('office', () => {
       } catch (_) {}
     });
 
+    eventSource.addEventListener('workflow_photos_added', ev => {
+      try {
+        const data = JSON.parse(ev.data);
+        if (!data || !data.file || !data.file.path) return;
+        const targetId = data.agentId || selectedAgentId.value;
+        if (!targetId) return;
+        const prevList = Array.isArray(workflowPhotosByAgent.value[targetId])
+          ? workflowPhotosByAgent.value[targetId]
+          : [];
+        const exists = prevList.some(item => item && item.path === data.file.path);
+        if (!exists) {
+          workflowPhotosByAgent.value = {
+            ...workflowPhotosByAgent.value,
+            [targetId]: [...prevList, data.file].slice(0, 30)
+          };
+        }
+        if (mobileUploadSession.value && mobileUploadSession.value.open) {
+          mobileUploadSession.value = {
+            ...mobileUploadSession.value,
+            receivedCount: Number(data.receivedCount) || (mobileUploadSession.value.receivedCount + 1)
+          };
+        }
+      } catch (_) {}
+    });
+
     eventSource.addEventListener('chat_delta', ev => {
       try {
         const data = JSON.parse(ev.data);
@@ -606,6 +645,7 @@ export const useOfficeStore = defineStore('office', () => {
         selectedAgentId,
         selectedAgent,
         filePreview,
+        mobileUploadSession,
         sessionPreview,
         attachmentsByAgent,
         workflowPhotosByAgent,
@@ -1179,6 +1219,7 @@ export const useOfficeStore = defineStore('office', () => {
     errorExplainMode,
     errorExplanations,
     filePreview,
+    mobileUploadSession,
     naverDraftState,
     naverDraftStateByAgent,
     instagramDraftState,

@@ -1,7 +1,7 @@
 # agent-office-cli 작업 인수인계서 (HANDOVER)
 
 - **최종 갱신일**: 2026-12-07
-- **최신 반영**: 물리 책상(`physicalDesks`)과 세션 탭(`sessionTabs`) 완전 분리 · 캔버스 3구역 `서재` 배치 · 책상 위치 인라인 이름 변경 · 세션 목록 `[이름]` 구분
+- **최신 반영**: 아이폰 QR 직통 사진 업로드(온디맨드 LAN 임시 서버) · 물리 책상과 세션 탭 완전 분리 · 캔버스 3구역 `서재` 배치
 - **프로젝트**: `agent-office-cli` (Vue 3 + Vite 4 + Node.js HTTP/SSE Bridge)
 - **관련 문서**: [AGENTS.md](./AGENTS.md) · [SPEC.md](./SPEC.md) · [GUIDE.md](./GUIDE.md) · [docs/roadmap/README.md](./docs/roadmap/README.md)
 
@@ -21,6 +21,14 @@
 ---
 
 ## 2. 최근 구현 및 해결 이력
+
+### 2026-12-07: 아이폰 QR 직통 사진 업로드 (보안 격리 온디맨드 임시 서버)
+- **온디맨드 모바일 업로드 서버 & 제어 API**:
+  - [server/mobileUploadServer.js](./server/mobileUploadServer.js) 신설 (`qrcode@1.5.4` 추가): 기존 브리지(`127.0.0.1:3110`)는 로컬 전용으로 유지하고, QR 모달이 열린 동안만 `0.0.0.0:3115`(충돌 시 가용 포트)에 24바이트 1회용 토큰(`timingSafeEqual`, 15분 만료) 전용 임시 서버를 실행.
+  - 가상 네트워크 어댑터를 후순위로 두고 실제 Wi-Fi/LAN IPv4를 자동 탐지하며, iOS Safari에서 1장씩 순차 `<canvas>` -> JPEG(최대 2048px) 변환 후 `.agent-office-uploads/`에 저장.
+  - [server/routes/utilityRoutes.js](./server/routes/utilityRoutes.js), [server/bridge.js](./server/bridge.js): `POST /api/mobile-upload/start`, `POST /api/mobile-upload/stop`, `GET /api/mobile-upload/status` 및 SSE `workflow_photos_added` 브로드캐스트 연결.
+- **프론트엔드 QR 모달 & 작업 폼 실시간 자동 첨부**:
+  - [src/components/MobileUploadQrModal.vue](./src/components/MobileUploadQrModal.vue), [AgentWorkflowFormTab.vue](./src/components/AgentWorkflowFormTab.vue), [officeStore.js](./src/stores/officeStore.js), [mediaAndPreviewActions.js](./src/stores/actions/mediaAndPreviewActions.js), [App.vue](./src/App.vue): `작업 폼`에 `폰에서 올리기 (QR)` 버튼과 실시간 수신 카운트·다중 IP 선택 모달 추가, 모달 닫기 시 임시 서버 즉시 종료.
 
 ### 2026-12-04: 물리 책상과 세션 탭 완전 분리(A안) · 캔버스 `서재` 구역 · 세션 목록 구분
 - **물리 책상(`physicalDesks`)과 열린 세션 탭(`sessionTabs`) 분리**:

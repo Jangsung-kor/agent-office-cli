@@ -64,6 +64,15 @@
             {{ formData.uploadingAttachments ? '업로드 중...' : '사진 추가' }}
           </button>
           <button
+            type="button"
+            class="wf-btn-sub"
+            :disabled="formData.isBusy || attachments.length >= maxWorkflowPhotos"
+            title="아이폰 카메라로 QR을 스캔해 Wi-Fi로 사진 바로 올리기"
+            @click="openMobileQrUpload"
+          >
+            폰에서 올리기 (QR)
+          </button>
+          <button
             v-if="attachments.length > 0"
             type="button"
             class="wf-btn-sub"
@@ -271,6 +280,14 @@ function triggerPhotoPicker() {
     photoInputRef.value.value = '';
     photoInputRef.value.click();
   }
+}
+
+function openMobileQrUpload() {
+  const agentId = (props.formData && props.formData.agent && props.formData.agent.id) || '';
+  emitAction('OPEN_MOBILE_UPLOAD_QR', {
+    agentId,
+    maxPhotos: maxWorkflowPhotos.value
+  });
 }
 
 function uploadPhotoFiles(fileList) {
