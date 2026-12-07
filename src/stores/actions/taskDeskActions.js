@@ -11,6 +11,7 @@ import { readJsonResponse } from '@/utils/http';
 export async function handleTaskDeskAction(type, payload, ctx) {
   const {
     agents,
+    physicalDesks,
     selectedAgentId,
     activeTabByAgent,
     workflowFormByAgent,
@@ -103,32 +104,27 @@ export async function handleTaskDeskAction(type, payload, ctx) {
           ...activeTabByAgent.value,
           [desk.id]: desk.defaultTab || 'chat'
         };
+        if (promptPrefs && promptPrefs.value) {
+          promptPrefs.value = { ...promptPrefs.value, createNewSession: true };
+        }
+        if (activeSessionMessages) activeSessionMessages.value = [];
+        if (activeSessionUsage) activeSessionUsage.value = null;
         await dispatchAction({ type: 'SELECT_AGENT', payload: { agentId: desk.id } });
       } catch (err) {
-        lastError.value = (err && err.message) || '새 책상 추가 중 오류 발생';
+        lastError.value = (err && err.message) || '새 세션 탭 추가 중 오류 발생';
       }
       return true;
     }
 
     case 'START_NEW_SESSION_ON_DESK': {
-      const targetId = (payload && payload.agentId) || selectedAgentId.value;
-      if (!targetId) return true;
-      const targetAgent = agents.value[targetId] || (officeAgents.value || []).find(a => a && a.id === targetId) || null;
-      if (targetAgent && targetAgent.convId) {
-        await dispatchAction({
-          type: 'UPDATE_MAPPING',
-          payload: { agentId: targetId, convId: null }
-        });
-      }
-      if (promptPrefs && promptPrefs.value) {
-        promptPrefs.value = { ...promptPrefs.value, createNewSession: true };
-      }
-      if (activeSessionMessages) {
-        activeSessionMessages.value = [];
-      }
-      if (activeSessionUsage) {
-        activeSessionUsage.value = null;
-      }
+      // 기존 활성 탭을 덮어쓰지 않고 새 빈 세션 탭 추가 (물리 책상과 완전 독립)
+      await dispatchAction({
+        type: 'CREATE_TASK_DESK',
+        payload: {
+          title: '',
+          defaultTab: (payload && payload.defaultTab) || 'chat'
+        }
+      });
       return true;
     }
 
@@ -312,6 +308,114 @@ export async function handleTaskDeskAction(type, payload, ctx) {
         }
       } catch (err) {
         lastError.value = (err && err.message) || '서재 자동 참조 변경 중 오류 발생';
+      }
+      return true;
+    }
+
+    case 'RENAME_TASK_DESK': {
+      const deskId = String((payload && (payload.deskId || payload.id)) || selectedAgentId.value || '').trim();
+      const title = typeof (payload && payload.title) === 'string' ? payload.title.trim() : '';
+      if (!deskId || !title) return true;
+      try {
+        const res = await fetch('/api/tasks/rename', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ deskId, title })
+        });
+        const data = await readJsonResponse(res, '책상 이름 변경');
+        if (!res.ok || !data.ok || !data.desk) {
+          lastError.value = (data && data.error) || '책상 이름 변경 실패';
+          return true;
+        }
+        if (agents.value[deskId]) {
+          const prev = agents.value[deskId];
+          const nextDeskName = data.desk.title || title;
+          const hasSessionOrShelf = Boolean(prev.sessionAlias || prev.shelfId || prev.convId);
+          agents.value = {
+            ...agents.value,
+            [deskId]: {
+              ...prev,
+              deskName: nextDeskName,
+              name: hasSessionOrShelf ? prev.name : nextDeskName
+            }
+          };
+        }
+      } catch (err) {
+        lastError.value = (err && err.message) || '책상 이름 변경 중 오류 발생';
+      }
+      return true;
+    }
+
+    case 'CREATE_PHYSICAL_DESK': {
+      const name = typeof (payload && payload.name) === 'string' ? payload.name.trim() : '';
+      try {
+        const res = await fetch('/api/desks/create', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ name })
+        });
+        const data = await readJsonResponse(res, '물리 책상 추가');
+        if (!res.ok || !data.ok || !data.desk) {
+          lastError.value = (data && data.error) || '물리 책상 추가 실패';
+          return true;
+        }
+        if (physicalDesks && Array.isArray(physicalDesks.value)) {
+          const exists = physicalDesks.value.some(d => d && d.id === data.desk.id);
+          if (!exists) {
+            physicalDesks.value = [...physicalDesks.value, data.desk];
+          }
+        }
+      } catch (err) {
+        lastError.value = (err && err.message) || '물리 책상 추가 중 오류 발생';
+      }
+      return true;
+    }
+
+    case 'RENAME_PHYSICAL_DESK': {
+      const deskId = String((payload && (payload.deskId || payload.id)) || '').trim();
+      const name = typeof (payload && (payload.name !== undefined ? payload.name : payload.title)) === 'string'
+        ? String(payload.name !== undefined ? payload.name : payload.title).trim()
+        : '';
+      if (!deskId || !name) return true;
+      try {
+        const res = await fetch('/api/desks/rename', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ deskId, name })
+        });
+        const data = await readJsonResponse(res, '책상 이름 변경');
+        if (!res.ok || !data.ok || !data.desk) {
+          lastError.value = (data && data.error) || '책상 이름 변경 실패';
+          return true;
+        }
+        if (physicalDesks && Array.isArray(physicalDesks.value)) {
+          physicalDesks.value = physicalDesks.value.map(d => (d && d.id === deskId ? { ...d, name: data.desk.name } : d));
+        }
+      } catch (err) {
+        lastError.value = (err && err.message) || '책상 이름 변경 중 오류 발생';
+      }
+      return true;
+    }
+
+    case 'REMOVE_PHYSICAL_DESK': {
+      const deskId = String((payload && (payload.deskId || payload.id)) || '').trim();
+      if (!deskId) return true;
+      try {
+        const res = await fetch('/api/desks/remove', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ deskId })
+        });
+        const data = await readJsonResponse(res, '책상 제거');
+        if (!res.ok || !data.ok) {
+          lastError.value = (data && data.error) || '책상 제거 실패';
+          return true;
+        }
+        if (physicalDesks && Array.isArray(physicalDesks.value)) {
+          physicalDesks.value = physicalDesks.value.filter(d => d && d.id !== deskId);
+        }
+      } catch (err) {
+        lastError.value = (err && err.message) || '책상 제거 중 오류 발생';
       }
       return true;
     }

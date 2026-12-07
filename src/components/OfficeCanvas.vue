@@ -7,7 +7,32 @@
         @mousemove="onMouseMove"
         @mouseleave="onMouseLeave"
         @click="onCanvasClick"
+        @dblclick="onCanvasDblClick"
       ></canvas>
+
+      <!-- 책상 더블클릭 시 해당 책상 위치에 표시되는 인라인 이름 변경 팝오버 -->
+      <div
+        v-if="renamePopover.open"
+        class="desk-rename-popover"
+        :style="{ left: `${renamePopover.left}px`, top: `${renamePopover.top}px` }"
+        @mousedown.stop
+        @click.stop
+      >
+        <input
+          ref="renameInputRef"
+          v-model="renamePopover.draft"
+          type="text"
+          class="desk-rename-input"
+          maxlength="40"
+          placeholder="책상 이름"
+          @keydown.enter="submitRenamePopover"
+          @keydown.esc="closeRenamePopover"
+        />
+        <div class="desk-rename-actions">
+          <button type="button" class="desk-rename-btn" @click="closeRenamePopover">취소</button>
+          <button type="button" class="desk-rename-btn is-primary" @click="submitRenamePopover">저장</button>
+        </div>
+      </div>
     </div>
 
     <div class="stage-footer">
@@ -19,7 +44,6 @@
       </div>
 
       <div class="stage-actions">
-        <span class="stage-hint">책상 클릭 시 우측 제어</span>
         <button
           type="button"
           class="add-desk-btn"
@@ -33,7 +57,7 @@
 </template>
 
 <script setup>
-import { ref, watch, onMounted, onUnmounted } from 'vue';
+import { ref, reactive, watch, nextTick, onMounted, onUnmounted } from 'vue';
 import {
   LOGICAL_WIDTH,
   LOGICAL_HEIGHT,
@@ -83,32 +107,133 @@ function emitAction(type, payload) {
   emit('action', { type, payload });
 }
 
+let isLibraryHovered = false;
+let hoveredPhysicalDeskId = null;
+let renderDesks = [];
+const renameInputRef = ref(null);
+const renamePopover = reactive({
+  open: false,
+  deskId: '',
+  initialTitle: '',
+  draft: '',
+  left: 0,
+  top: 0
+});
+
 function addSharedDesk() {
-  emitAction('CREATE_TASK_DESK', {
-    title: '',
-    defaultTab: 'chat'
+  emitAction('CREATE_PHYSICAL_DESK', { name: '' });
+}
+
+function closeRenamePopover() {
+  renamePopover.open = false;
+  renamePopover.deskId = '';
+  renamePopover.draft = '';
+}
+
+function openRenamePopover(targetDesk) {
+  if (!targetDesk || !targetDesk.id || !canvasRef.value || !frameRef.value) return;
+  const currentTitle = targetDesk.name || '책상 1';
+  const canvasRect = canvasRef.value.getBoundingClientRect();
+  const frameRect = frameRef.value.getBoundingClientRect();
+  const deskX = targetDesk.x || currentSpec.width / 2;
+  const deskY = (targetDesk.y || currentSpec.height / 2) - 30;
+  const rawX = (canvasRect.left - frameRect.left) + (deskX / Math.max(1, currentSpec.width)) * canvasRect.width;
+  const rawY = (canvasRect.top - frameRect.top) + (deskY / Math.max(1, currentSpec.height)) * canvasRect.height;
+
+  const popW = 196;
+  const popH = 74;
+  renamePopover.deskId = targetDesk.id;
+  renamePopover.initialTitle = currentTitle;
+  renamePopover.draft = currentTitle;
+  renamePopover.left = Math.max(8, Math.min(Math.max(8, frameRect.width - popW - 8), Math.round(rawX - popW / 2)));
+  renamePopover.top = Math.max(8, Math.min(Math.max(8, frameRect.height - popH - 8), Math.round(rawY - popH / 2)));
+  renamePopover.open = true;
+
+  nextTick(() => {
+    if (renameInputRef.value) {
+      renameInputRef.value.focus();
+      renameInputRef.value.select();
+    }
   });
 }
 
+function submitRenamePopover() {
+  const deskId = renamePopover.deskId;
+  const trimmed = (renamePopover.draft || '').trim();
+  const prevTitle = renamePopover.initialTitle;
+  closeRenamePopover();
+  if (!deskId || !trimmed || trimmed === prevTitle) return;
+  emitAction('RENAME_PHYSICAL_DESK', {
+    deskId,
+    name: trimmed
+  });
+}
+
+function isPointInLibrary(lx, ly) {
+  const lib = currentSpec && currentSpec.zones && currentSpec.zones.LIBRARY;
+  if (!lib) return false;
+  return lx >= lib.x && lx <= lib.x + lib.w && ly >= lib.y && ly <= lib.y + lib.h;
+}
+
 /**
- * 현재 반응형 오피스 레이아웃(currentSpec) 기준으로 에이전트 목표 좌표 동기화
+ * 물리 책상(desks)과 열린 세션 캐릭터(agents)의 좌표를 분리 계산하고,
+ * 작업 중(WORKING/BLOCKED)인 세션을 비어 있는 물리 책상에 동적 배정
  * @author Jangsung
  * @param {Array<Object>} rawAgents
  * @param {Boolean} snapImmediately
  */
 function syncRenderAgents(rawAgents, snapImmediately = false) {
-  const positioned = assignAgentSeats(
-    rawAgents || [],
-    currentSpec
-  );
+  const rawDesks = Array.isArray(props.canvasState.desks) && props.canvasState.desks.length > 0
+    ? props.canvasState.desks
+    : [{ id: 'pdesk_fallback', name: '책상 1' }];
+
+  renderDesks = rawDesks.map((d, idx) => {
+    const seat = currentSpec.getSeat(idx, rawDesks.length);
+    return {
+      id: d.id,
+      name: (d && d.name) || `책상 ${idx + 1}`,
+      x: seat.desk.x,
+      y: seat.desk.y,
+      occupantAgentId: null,
+      occupantColor: '#475569'
+    };
+  });
+
+  const positioned = assignAgentSeats(rawAgents || [], currentSpec);
   const activeIds = new Set();
+  let overflowCount = 0;
 
   for (const agent of positioned) {
     activeIds.add(agent.id);
+    const needsDesk = agent.state === 'WORKING' || agent.state === 'BLOCKED';
+    let targetX = agent.lounge.x;
+    let targetY = agent.lounge.y;
+    let assignedDesk = renderDesks[0] ? { x: renderDesks[0].x, y: renderDesks[0].y } : agent.desk;
+
+    if (needsDesk && renderDesks.length > 0) {
+      const freeDesk = renderDesks.find(d => !d.occupantAgentId);
+      if (freeDesk) {
+        freeDesk.occupantAgentId = agent.id;
+        freeDesk.occupantColor = agent.shirtColor || '#3b82f6';
+        targetX = freeDesk.x;
+        targetY = freeDesk.y;
+        assignedDesk = { x: freeDesk.x, y: freeDesk.y };
+      } else {
+        overflowCount += 1;
+        const lastDesk = renderDesks[renderDesks.length - 1];
+        targetX = lastDesk.x + overflowCount * 24;
+        targetY = lastDesk.y + 12;
+        assignedDesk = { x: lastDesk.x, y: lastDesk.y };
+      }
+    }
+
     const prev = renderAgentsMap.get(agent.id);
     if (prev && !snapImmediately) {
       Object.assign(prev, {
         ...agent,
+        desk: assignedDesk,
+        targetX,
+        targetY,
         x: prev.x,
         y: prev.y,
         animPhase: prev.animPhase,
@@ -117,8 +242,11 @@ function syncRenderAgents(rawAgents, snapImmediately = false) {
     } else {
       renderAgentsMap.set(agent.id, {
         ...agent,
-        x: agent.targetX,
-        y: agent.targetY,
+        desk: assignedDesk,
+        targetX,
+        targetY,
+        x: targetX,
+        y: targetY,
         animPhase: prev ? prev.animPhase : Math.random() * Math.PI * 2,
         isMoving: false
       });
@@ -132,8 +260,8 @@ function syncRenderAgents(rawAgents, snapImmediately = false) {
 }
 
 watch(
-  () => props.canvasState.agents,
-  nextAgents => {
+  () => [props.canvasState.agents, props.canvasState.desks],
+  ([nextAgents]) => {
     syncRenderAgents(nextAgents || [], false);
   },
   { immediate: true, deep: true }
@@ -226,13 +354,22 @@ function isPointInCharacter(a, lx, ly) {
   return Math.abs(lx - a.x) <= 26 && ly >= a.y - 42 && ly <= a.y + 38;
 }
 
-function isPointInDesk(a, lx, ly) {
-  if (!a || !a.desk) return false;
-  return Math.abs(lx - a.desk.x) <= 52 && ly >= a.desk.y - 52 && ly <= a.desk.y + 18;
+function isPointInPhysicalDesk(d, lx, ly) {
+  if (!d) return false;
+  return Math.abs(lx - d.x) <= 52 && ly >= d.y - 52 && ly <= d.y + 18;
+}
+
+function findPhysicalDeskAt(lx, ly) {
+  for (let i = renderDesks.length - 1; i >= 0; i--) {
+    if (isPointInPhysicalDesk(renderDesks[i], lx, ly)) {
+      return renderDesks[i];
+    }
+  }
+  return null;
 }
 
 /**
- * 논리 좌표에 위치한 책상·에이전트 히트테스트 (책상 우선 판정 후 캐릭터 판정)
+ * 논리 좌표에 위치한 세션 캐릭터 히트테스트
  * @author Jangsung
  * @param {Number} lx
  * @param {Number} ly
@@ -240,11 +377,6 @@ function isPointInDesk(a, lx, ly) {
  */
 function findAgentAt(lx, ly) {
   const list = Array.from(renderAgentsMap.values());
-  for (let i = list.length - 1; i >= 0; i--) {
-    if (isPointInDesk(list[i], lx, ly)) {
-      return list[i];
-    }
-  }
   for (let i = list.length - 1; i >= 0; i--) {
     if (isPointInCharacter(list[i], lx, ly)) {
       return list[i];
@@ -255,10 +387,16 @@ function findAgentAt(lx, ly) {
 
 function onMouseMove(e) {
   const pos = getLogicalPos(e.clientX, e.clientY);
-  const hit = findAgentAt(pos.x, pos.y);
-  const nextHoverId = hit ? hit.id : null;
+  const charHit = findAgentAt(pos.x, pos.y);
+  const deskHit = findPhysicalDeskAt(pos.x, pos.y);
+  const libHit = !charHit && !deskHit && isPointInLibrary(pos.x, pos.y);
+  isLibraryHovered = libHit;
+  hoveredPhysicalDeskId = deskHit ? deskHit.id : null;
+  const nextHoverId = charHit
+    ? charHit.id
+    : (deskHit && deskHit.occupantAgentId ? deskHit.occupantAgentId : null);
   if (canvasRef.value) {
-    canvasRef.value.style.cursor = hit ? 'pointer' : 'default';
+    canvasRef.value.style.cursor = (charHit || deskHit || libHit) ? 'pointer' : 'default';
   }
   if (nextHoverId !== props.canvasState.hoveredAgentId) {
     emitAction('HOVER_AGENT', { agentId: nextHoverId });
@@ -266,16 +404,40 @@ function onMouseMove(e) {
 }
 
 function onMouseLeave() {
+  isLibraryHovered = false;
+  hoveredPhysicalDeskId = null;
   if (props.canvasState.hoveredAgentId) {
     emitAction('HOVER_AGENT', { agentId: null });
   }
 }
 
 function onCanvasClick(e) {
+  if (renamePopover.open) {
+    closeRenamePopover();
+  }
   const pos = getLogicalPos(e.clientX, e.clientY);
-  const hit = findAgentAt(pos.x, pos.y);
-  if (hit) {
-    emitAction('SELECT_AGENT', { agentId: hit.id });
+  const charHit = findAgentAt(pos.x, pos.y);
+  if (charHit) {
+    emitAction('SELECT_AGENT', { agentId: charHit.id });
+    return;
+  }
+  const deskHit = findPhysicalDeskAt(pos.x, pos.y);
+  if (deskHit) {
+    if (deskHit.occupantAgentId) {
+      emitAction('SELECT_AGENT', { agentId: deskHit.occupantAgentId });
+    }
+    return;
+  }
+  if (isPointInLibrary(pos.x, pos.y)) {
+    emitAction('OPEN_TEAM_MODAL');
+  }
+}
+
+function onCanvasDblClick(e) {
+  const pos = getLogicalPos(e.clientX, e.clientY);
+  const deskHit = findPhysicalDeskAt(pos.x, pos.y);
+  if (deskHit) {
+    openRenamePopover(deskHit);
   }
 }
 
@@ -315,8 +477,9 @@ function drawZones(ctx, zones) {
     ctx.fillStyle = z.fill;
     roundRect(ctx, z.x, z.y, z.w, z.h, 6, true, false);
 
-    ctx.strokeStyle = z.border;
-    ctx.lineWidth = 1.5;
+    const isLibHover = z.id === 'LIBRARY' && isLibraryHovered;
+    ctx.strokeStyle = isLibHover ? '#60a5fa' : z.border;
+    ctx.lineWidth = isLibHover ? 2 : 1.5;
     roundRect(ctx, z.x, z.y, z.w, z.h, 6, false, true);
 
     ctx.fillStyle = 'rgba(30, 41, 59, 0.78)';
@@ -364,14 +527,15 @@ function drawMonitor(ctx, cx, cy, w, h, glowColor) {
   ctx.globalAlpha = 1;
 }
 
-function drawDeskWithMonitor(ctx, cx, cy, agent) {
+function drawDeskWithMonitor(ctx, cx, cy, pDesk) {
   const w = 98;
   const h = 38;
   const x = cx - w / 2;
   const y = cy - h / 2;
-  const accentColor = (agent && agent.shirtColor) || '#475569';
-  const isSelected = Boolean(agent && props.canvasState.selectedAgentId === agent.id);
-  const isHovered = Boolean(agent && props.canvasState.hoveredAgentId === agent.id);
+  const occupant = (pDesk && pDesk.occupantAgentId) ? renderAgentsMap.get(pDesk.occupantAgentId) : null;
+  const accentColor = (pDesk && pDesk.occupantColor) || '#475569';
+  const isSelected = Boolean(occupant && props.canvasState.selectedAgentId === occupant.id);
+  const isHovered = Boolean(pDesk && hoveredPhysicalDeskId === pDesk.id);
 
   ctx.fillStyle = 'rgba(0,0,0,0.32)';
   roundRect(ctx, x + 3, y + 4, w, h, 4, true, false);
@@ -386,13 +550,16 @@ function drawDeskWithMonitor(ctx, cx, cy, agent) {
   ctx.fillStyle = '#111827';
   ctx.fillRect(cx - 16, y + h - 11, 32, 6);
 
-  // 캐릭터가 휴게실에 있을 때도 어느 에이전트 책상인지 식별 가능하도록 명패 표시
-  const nearDesk = agent && Math.hypot((agent.x || 0) - cx, (agent.y || 0) - (cy + 30)) <= 36;
-  if (agent && !nearDesk) {
-    ctx.font = 'bold 11px "Malgun Gothic", "Segoe UI", sans-serif';
-    const label = fitTextToWidth(ctx, agent.name || agent.id, w - 6);
-    ctx.fillStyle = isSelected ? '#93c5fd' : '#94a3b8';
-    ctx.textAlign = 'center';
+  // 물리 책상 고유 명판(pDesk.name): 세션 이름과 완전히 독립적으로 표시
+  const deskTitle = (pDesk && pDesk.name) || '책상 1';
+  const nearDesk = occupant && Math.hypot((occupant.x || 0) - cx, (occupant.y || 0) - (cy + 30)) <= 36;
+  ctx.font = 'bold 11px "Malgun Gothic", "Segoe UI", sans-serif';
+  const label = fitTextToWidth(ctx, deskTitle, w - 4);
+  ctx.fillStyle = isSelected || isHovered ? '#93c5fd' : '#94a3b8';
+  ctx.textAlign = 'center';
+  if (nearDesk) {
+    ctx.fillText(label, cx, y - 6);
+  } else {
     ctx.fillText(label, cx, y + h + 13);
   }
 }
@@ -520,12 +687,116 @@ function drawMottoPlaque(ctx, x, y, w, compact = false) {
   ctx.restore();
 }
 
+/**
+ * 상단 우측 서재(LIBRARY) 구역 내부 책장 및 보관 영역 목록 렌더링
+ * @author Jangsung
+ * @param {CanvasRenderingContext2D} ctx
+ * @param {Object} lib
+ */
+function drawLibraryZone(ctx, lib) {
+  if (!lib) return;
+  const shelves = Array.isArray(props.canvasState.libraryShelves) ? props.canvasState.libraryShelves : [];
+
+  // 헤더 우측 보관 개수 및 클릭 힌트
+  ctx.font = 'bold 11px Consolas, "Malgun Gothic", sans-serif';
+  ctx.textAlign = 'right';
+  ctx.fillStyle = isLibraryHovered ? '#93c5fd' : '#8595ad';
+  const headerMeta = isLibraryHovered
+    ? `보관 ${shelves.length}개 · 클릭하여 열기`
+    : `보관 ${shelves.length}개`;
+  ctx.fillText(headerMeta, lib.x + lib.w - 10, lib.y + 18);
+
+  // 상단 책장 2단 그래픽 (다크 플랫 톤)
+  const shelfX = lib.x + 12;
+  const shelfY = lib.y + 36;
+  const shelfW = lib.w - 24;
+  const shelfH = 54;
+  ctx.fillStyle = '#17202e';
+  ctx.strokeStyle = isLibraryHovered ? '#3b82f6' : '#2d3d55';
+  ctx.lineWidth = 1.2;
+  roundRect(ctx, shelfX, shelfY, shelfW, shelfH, 4, true, true);
+
+  // 책장 선반 가로판
+  ctx.fillStyle = '#253348';
+  ctx.fillRect(shelfX + 4, shelfY + 26, shelfW - 8, 3);
+  ctx.fillRect(shelfX + 4, shelfY + 47, shelfW - 8, 3);
+
+  // 꽂힌 책(규칙·인수인계서) 스파인 렌더링
+  const spineColors = ['#3b82f6', '#0d9488', '#6366f1', '#d97706', '#475569', '#0284c7'];
+  const bookCount = Math.min(Math.max(shelves.length, 3), Math.floor((shelfW - 20) / 14));
+  for (let i = 0; i < bookCount; i++) {
+    const bx = shelfX + 10 + i * 14;
+    const bh = 15 + ((i * 5) % 5);
+    ctx.fillStyle = spineColors[i % spineColors.length];
+    ctx.fillRect(bx, shelfY + 25 - bh, 9, bh);
+    if (i < shelves.length && shelves[i] && shelves[i].hasHandover) {
+      ctx.fillStyle = '#34d399';
+      ctx.fillRect(bx, shelfY + 46 - 14, 9, 14);
+    } else if (i % 2 === 0) {
+      ctx.fillStyle = '#334155';
+      ctx.fillRect(bx, shelfY + 46 - 12, 9, 12);
+    }
+  }
+
+  // 보관된 서재 영역 태그 (최대 4개 + 더보기)
+  const listY = shelfY + shelfH + 10;
+  const rowH = 24;
+  const maxRows = Math.max(1, Math.min(4, Math.floor((lib.y + lib.h - listY - 8) / (rowH + 5))));
+  if (shelves.length === 0) {
+    ctx.font = '11px "Malgun Gothic", "Segoe UI", sans-serif';
+    ctx.fillStyle = '#64748b';
+    ctx.textAlign = 'center';
+    ctx.fillText('클릭하여 서재 영역 추가', lib.x + lib.w / 2, listY + 26);
+    return;
+  }
+
+  const visibleCount = Math.min(shelves.length, maxRows);
+  for (let i = 0; i < visibleCount; i++) {
+    const item = shelves[i];
+    const ry = listY + i * (rowH + 5);
+    ctx.fillStyle = '#10151c';
+    ctx.strokeStyle = '#263144';
+    ctx.lineWidth = 1;
+    roundRect(ctx, shelfX, ry, shelfW, rowH, 3, true, true);
+
+    ctx.font = 'bold 11px "Malgun Gothic", "Segoe UI", sans-serif';
+    ctx.textAlign = 'left';
+    ctx.fillStyle = '#cbd5e1';
+    const tagText = fitTextToWidth(ctx, item.name || item.id, shelfW - 44);
+    ctx.fillText(tagText, shelfX + 8, ry + 16);
+
+    // 규칙(파랑) / 인수인계서(초록) 보유 상태 도트
+    let dotX = shelfX + shelfW - 10;
+    if (item.hasHandover) {
+      ctx.fillStyle = '#34d399';
+      ctx.beginPath();
+      ctx.arc(dotX, ry + 12, 3.5, 0, Math.PI * 2);
+      ctx.fill();
+      dotX -= 11;
+    }
+    if (item.hasRule) {
+      ctx.fillStyle = '#38bdf8';
+      ctx.beginPath();
+      ctx.arc(dotX, ry + 12, 3.5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  if (shelves.length > visibleCount) {
+    ctx.font = '10.5px Consolas, "Malgun Gothic", sans-serif';
+    ctx.textAlign = 'right';
+    ctx.fillStyle = '#8595ad';
+    ctx.fillText(`+${shelves.length - visibleCount}개 더보기`, shelfX + shelfW - 4, lib.y + lib.h - 8);
+  }
+}
+
 function drawFurniture(ctx, spec) {
   const l = spec.zones.LOUNGE;
+  const lib = spec.zones.LIBRARY;
   const o = spec.zones.OFFICE;
   const agents = Array.from(renderAgentsMap.values());
 
-  // 휴게실: 좌측 커피 스테이션 + 에이전트 수만큼 개인 사물함 + 중앙 휴게 카펫 (사물함 하단과 20px 이상 간격 확보)
+  // 휴게실: 좌측 커피 스테이션 + 에이전트 수만큼 개인 사물함 + 중앙 휴게 카펫
   drawCoffeeMachine(ctx, l.x + 16, l.y + 39);
   drawLoungeLockers(ctx, l, agents);
 
@@ -534,12 +805,16 @@ function drawFurniture(ctx, spec) {
   ctx.lineWidth = 1;
   roundRect(ctx, l.x + 24, l.y + 102, l.w - 48, l.h - 116, 6, true, true);
 
+  // 서재: 책장 및 보관 영역 목록
+  if (lib) {
+    drawLibraryZone(ctx, lib);
+  }
+
   // 사무실: 하단 사훈 배너 + 중앙 정렬 팀원 작업 데스크 (마스터는 듀얼 모니터)
   drawMottoPlaque(ctx, o.x + 16, o.y + o.h - 40, o.w - 32, spec.mode === 'tall');
 
-  for (const agent of agents) {
-    const liveAgent = renderAgentsMap.get(agent.id) || agent;
-    drawDeskWithMonitor(ctx, agent.desk.x, agent.desk.y - 30, liveAgent);
+  for (const pDesk of renderDesks) {
+    drawDeskWithMonitor(ctx, pDesk.x, pDesk.y - 30, pDesk);
   }
 }
 
@@ -959,6 +1234,67 @@ onUnmounted(() => {
 .stage-hint {
   font-size: 11px;
   color: $text-muted;
+}
+
+.desk-rename-popover {
+  position: absolute;
+  z-index: 20;
+  width: 196px;
+  padding: 7px;
+  background-color: $bg-surface;
+  border: 1px solid $state-working;
+  border-radius: 5px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.desk-rename-input {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 4px 7px;
+  background-color: $bg-input;
+  border: 1px solid $border-subtle;
+  border-radius: 3px;
+  color: $text-primary;
+  font-size: 11.5px;
+
+  &:focus {
+    outline: none;
+    border-color: $state-working;
+  }
+}
+
+.desk-rename-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 5px;
+}
+
+.desk-rename-btn {
+  padding: 2px 8px;
+  background-color: $bg-elevated;
+  border: 1px solid $border-strong;
+  border-radius: 3px;
+  color: $text-secondary;
+  font-size: 11px;
+  cursor: pointer;
+
+  &:hover {
+    background-color: $bg-hover;
+    color: $text-primary;
+  }
+
+  &.is-primary {
+    background-color: $navy-accent;
+    border-color: $navy-border;
+    color: $text-primary;
+    font-weight: 600;
+
+    &:hover {
+      background-color: $navy-accent-hover;
+    }
+  }
 }
 
 .add-desk-btn {

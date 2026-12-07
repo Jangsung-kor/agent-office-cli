@@ -30,6 +30,7 @@ const {
   readTaskDesks,
   listActiveTaskDesks,
   ensureDefaultTaskDesk,
+  ensureDefaultPhysicalDesk,
   bindTaskDeskConvId,
   clearTaskDesksByConvIds
 } = require('./taskDeskStore');
@@ -380,6 +381,7 @@ function buildSnapshot(providerId = activeProviderId) {
   const explicitAgents = explicitStateFile.agents || {};
   const allShelves = Array.isArray(workspaceRoster.allAgents) ? workspaceRoster.allAgents : [];
   const tasksFile = getTasksFile(PROJECT_ROOT, provider.id);
+  const physicalDesks = ensureDefaultPhysicalDesk(tasksFile, getTargetWorkspace());
   const taskDeskDefs = ensureDefaultTaskDesk(tasksFile, getTargetWorkspace()).map(desk => ({
     id: desk.id,
     name: desk.name || desk.title,
@@ -467,7 +469,7 @@ function buildSnapshot(providerId = activeProviderId) {
   for (let agentIdx = 0; agentIdx < activeAgents.length; agentIdx++) {
     const agentDef = activeAgents[agentIdx];
     const id = agentDef.id;
-    const seatLabel = `책상 ${agentIdx + 1}`;
+    const seatLabel = `새 세션 ${agentIdx + 1}`;
     const exp = explicitAgents[id];
     const expUpdatedMs = exp && exp.updatedAt ? new Date(exp.updatedAt).getTime() : 0;
     const expFresh = Boolean(expUpdatedMs && (nowMs - expUpdatedMs < 10 * 60 * 1000));
@@ -517,7 +519,8 @@ function buildSnapshot(providerId = activeProviderId) {
       };
     };
 
-    // 단일 대표 이름 원칙: 서재 영역 이름 > 연결된 세션 이름(alias/첫 질문 요약) > 자리 번호(책상 N)
+    // 열린 세션 탭 표시 이름(물리 책상 이름과 완전 분리):
+    // 세션 별칭 > 서재 영역명 > 첫 질문 요약 > 기본 탭명(새 세션 N)
     const matchedMeta = targetConvId ? (sessionMetaMap[targetConvId] || {}) : {};
     const sessionAlias = (typeof matchedMeta.alias === 'string' && matchedMeta.alias.trim())
       ? matchedMeta.alias.trim()
@@ -526,7 +529,7 @@ function buildSnapshot(providerId = activeProviderId) {
       ? matchedSession.titlePreview.replace(/\s+/g, ' ').trim().slice(0, 18)
       : '';
     const shelfDisplayName = agentDef.shelfId ? (agentDef.shelfName || agentDef.shelfId) : '';
-    const resolvedDisplayName = shelfDisplayName || sessionAlias || sessionPreview || seatLabel;
+    const resolvedDisplayName = sessionAlias || shelfDisplayName || sessionPreview || seatLabel;
 
     const baseMeta = {
       name: resolvedDisplayName,
@@ -825,6 +828,7 @@ function buildSnapshot(providerId = activeProviderId) {
     cliBrainDir: caps.sessionStoreDir,
     sessionStoreDir: caps.sessionStoreDir,
     tokenSummary,
+    desks: physicalDesks,
     agents: agentMap,
     sessions: sessionList,
     manualMapping,

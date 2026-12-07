@@ -6,8 +6,12 @@ const {
   ensureDefaultTaskDesk,
   createTaskDesk,
   bindTaskDeskShelf,
+  renameTaskDesk,
   updateTaskDeskAutoInject,
-  clearTaskDesk
+  clearTaskDesk,
+  createPhysicalDesk,
+  renamePhysicalDesk,
+  removePhysicalDesk
 } = require('../taskDeskStore');
 
 /**
@@ -205,6 +209,86 @@ async function handleTaskDeskRoutes(req, res, urlPath, ctx) {
       const provider = getActiveProvider();
       const tasksFile = getTasksFile(PROJECT_ROOT, provider.id);
       const desk = updateTaskDeskAutoInject(tasksFile, deskId, body.enabled !== false);
+      broadcastSnapshot();
+      sendJson(res, 200, { ok: true, providerId: provider.id, desk });
+    } catch (e) {
+      sendJson(res, 400, { ok: false, error: e.message });
+    }
+    return true;
+  }
+
+  // 5. 책상 고유 이름 변경 (캔버스 책상 명판 전용)
+  if (req.method === 'POST' && urlPath === '/api/tasks/rename') {
+    try {
+      const body = await readRequestBody(req);
+      const deskId = typeof (body.deskId || body.id) === 'string'
+        ? String(body.deskId || body.id).trim()
+        : '';
+      const title = typeof (body.title !== undefined ? body.title : body.name) === 'string'
+        ? String(body.title !== undefined ? body.title : body.name)
+        : '';
+      const provider = getActiveProvider();
+      const tasksFile = getTasksFile(PROJECT_ROOT, provider.id);
+      const desk = renameTaskDesk(tasksFile, deskId, title);
+      broadcastSnapshot();
+      sendJson(res, 200, { ok: true, providerId: provider.id, desk });
+    } catch (e) {
+      sendJson(res, 400, { ok: false, error: e.message });
+    }
+    return true;
+  }
+
+  // 6. 물리 책상 추가 (왼쪽 캔버스 좌석 전용, 세션 탭과 완전 분리)
+  if (req.method === 'POST' && urlPath === '/api/desks/create') {
+    try {
+      const body = await readRequestBody(req);
+      const provider = getActiveProvider();
+      const tasksFile = getTasksFile(PROJECT_ROOT, provider.id);
+      const desk = createPhysicalDesk(tasksFile, {
+        name: typeof (body.name !== undefined ? body.name : body.title) === 'string'
+          ? String(body.name !== undefined ? body.name : body.title)
+          : '',
+        workspacePath: getTargetWorkspace()
+      });
+      broadcastSnapshot();
+      sendJson(res, 200, { ok: true, providerId: provider.id, desk });
+    } catch (e) {
+      sendJson(res, 400, { ok: false, error: e.message });
+    }
+    return true;
+  }
+
+  // 7. 물리 책상 이름 변경 (왼쪽 캔버스 책상 명판 전용)
+  if (req.method === 'POST' && urlPath === '/api/desks/rename') {
+    try {
+      const body = await readRequestBody(req);
+      const deskId = typeof (body.deskId || body.id) === 'string'
+        ? String(body.deskId || body.id).trim()
+        : '';
+      const name = typeof (body.name !== undefined ? body.name : body.title) === 'string'
+        ? String(body.name !== undefined ? body.name : body.title)
+        : '';
+      const provider = getActiveProvider();
+      const tasksFile = getTasksFile(PROJECT_ROOT, provider.id);
+      const desk = renamePhysicalDesk(tasksFile, deskId, name);
+      broadcastSnapshot();
+      sendJson(res, 200, { ok: true, providerId: provider.id, desk });
+    } catch (e) {
+      sendJson(res, 400, { ok: false, error: e.message });
+    }
+    return true;
+  }
+
+  // 8. 물리 책상 제거 (최소 1개 유지)
+  if (req.method === 'POST' && urlPath === '/api/desks/remove') {
+    try {
+      const body = await readRequestBody(req);
+      const deskId = typeof (body.deskId || body.id) === 'string'
+        ? String(body.deskId || body.id).trim()
+        : '';
+      const provider = getActiveProvider();
+      const tasksFile = getTasksFile(PROJECT_ROOT, provider.id);
+      const desk = removePhysicalDesk(tasksFile, deskId, getTargetWorkspace());
       broadcastSnapshot();
       sendJson(res, 200, { ok: true, providerId: provider.id, desk });
     } catch (e) {

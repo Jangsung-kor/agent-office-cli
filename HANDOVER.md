@@ -1,7 +1,7 @@
 # agent-office-cli 작업 인수인계서 (HANDOVER)
 
-- **최종 갱신일**: 2026-12-03
-- **최신 반영**: 인스타그램 게시글 작업 폼(1~3단계) · 서재 - 책상 - 세션 아키텍처 전환 · 단일 대표 이름 원칙 · `.md` 공용 스타일
+- **최종 갱신일**: 2026-12-07
+- **최신 반영**: 물리 책상(`physicalDesks`)과 세션 탭(`sessionTabs`) 완전 분리 · 캔버스 3구역 `서재` 배치 · 책상 위치 인라인 이름 변경 · 세션 목록 `[이름]` 구분
 - **프로젝트**: `agent-office-cli` (Vue 3 + Vite 4 + Node.js HTTP/SSE Bridge)
 - **관련 문서**: [AGENTS.md](./AGENTS.md) · [SPEC.md](./SPEC.md) · [GUIDE.md](./GUIDE.md) · [docs/roadmap/README.md](./docs/roadmap/README.md)
 
@@ -21,6 +21,16 @@
 ---
 
 ## 2. 최근 구현 및 해결 이력
+
+### 2026-12-04: 물리 책상과 세션 탭 완전 분리(A안) · 캔버스 `서재` 구역 · 세션 목록 구분
+- **물리 책상(`physicalDesks`)과 열린 세션 탭(`sessionTabs`) 분리**:
+  - [server/taskDeskStore.js](./server/taskDeskStore.js), [server/routes/taskDeskRoutes.js](./server/routes/taskDeskRoutes.js), [server/bridge.js](./server/bridge.js): `office_tasks*.json`에 `physicalDesks` 배열을 분리 저장하고 `POST /api/desks/create`, `POST /api/desks/rename`, `POST /api/desks/remove` 및 스냅샷 `desks` 필드 추가(`STOP_PROMPT`·스트림·작업 폼 `agentId` 격리 구조 유지).
+  - [src/stores/officeStore.js](./src/stores/officeStore.js), [src/stores/actions/taskDeskActions.js](./src/stores/actions/taskDeskActions.js), [src/App.vue](./src/App.vue), [TeamRosterModal.vue](./src/components/TeamRosterModal.vue): `+ 새 세션` 클릭 시 활성 탭 교체 대신 새 빈 세션 탭 추가, 2개 이상 탭일 때 `×` 닫기 지원, 서재 모달 버튼 `현재 탭에 배치`/`새 탭으로 열기`로 정리.
+- **2D 캔버스 3구역(`휴게실` · `서재` · `사무실`) 및 인라인 책상 이름 변경**:
+  - [src/constants/officeLayout.js](./src/constants/officeLayout.js), [src/components/OfficeCanvas.vue](./src/components/OfficeCanvas.vue): 가로형(`wide`)·세로형(`tall`) 모두 상단 좌측 `휴게실` + 상단 우측 `서재`(2단 책장·보관 영역 태그·클릭 시 서재 모달 오픈) + 하단 `사무실`로 개편.
+  - 물리 책상 개수만큼만 사무실 책상을 렌더링하고, 작업 중(`WORKING`/`BLOCKED`) 세션 캐릭터가 빈 물리 책상에 동적 착석. 책상 더블클릭 시 해당 책상 좌표 위 인라인 팝오버로 물리 책상 이름만 변경.
+- **세션 목록 이름 유무 구분**:
+  - [src/App.vue](./src/App.vue): `formatSessionOptionLabel`에서 사용자 지정 이름(`alias`)이 있는 세션은 `[이름]` 대괄호로 구분 표시.
 
 ### 2026-12-03: 인스타그램 피드 게시글 작업 폼(1~3단계) · 멀티 템플릿 확장
 - **내장 스킬 및 멀티 템플릿 빌더 (1단계)**:

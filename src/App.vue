@@ -111,6 +111,12 @@
             >
               <span :class="['chip-dot', `state-${(agent.state || 'IDLE').toLowerCase()}`]"></span>
               <span>{{ agent.name }}</span>
+              <span
+                v-if="store.officeAgents.length > 1"
+                class="chip-close"
+                title="세션 탭 닫기 (대화 기록은 유지)"
+                @click.stop="closeSessionTab(agent)"
+              >×</span>
             </button>
           </div>
 
@@ -150,8 +156,7 @@
             <button
               type="button"
               class="map-btn is-new-session"
-              :disabled="isCurrentAgentWorking"
-              title="현재 책상에서 새 세션 시작"
+              title="새 세션 탭 열기"
               @click="startNewSessionOnCurrentDesk"
             >
               + 새 세션
@@ -279,8 +284,12 @@ function normalizeWsPath(rawPath) {
 
 function formatSessionOptionLabel(s) {
   const working = s.isWorking ? '[작업중] ' : '';
-  const title = (s.alias || s.titlePreview || s.convId.slice(0, 8)).slice(0, 26);
-  return `${working}${title} (${s.fileSizeMB}MB · ${s.convId.slice(0, 6)})`;
+  const alias = typeof s.alias === 'string' ? s.alias.trim() : '';
+  const preview = typeof s.titlePreview === 'string' ? s.titlePreview.replace(/\s+/g, ' ').trim() : '';
+  const label = alias
+    ? `[${alias.slice(0, 24)}]`
+    : (preview ? preview.slice(0, 26) : '이름 없음');
+  return `${working}${label} (${s.fileSizeMB}MB · ${s.convId.slice(0, 6)})`;
 }
 
 const sessionGroups = computed(() => {
@@ -334,10 +343,14 @@ const hudInfo = computed(() => ({
 
 const canvasState = computed(() => ({
   agents: store.officeAgents,
+  desks: store.physicalDesks,
   selectedAgentId: store.selectedAgentId,
   hoveredAgentId: store.hoveredAgentId,
   packets: store.packets,
-  pipelineStats: store.pipelineStats
+  pipelineStats: store.pipelineStats,
+  libraryShelves: (store.allAgents || []).filter(
+    a => a && (a.source !== 'preset' || a.hasRule || a.hasHandover)
+  )
 }));
 
 const chatPanelData = computed(() => ({
@@ -505,11 +518,21 @@ function toggleHealthGuide() {
 }
 
 async function startNewSessionOnCurrentDesk() {
-  const ag = currentAgent.value;
-  if (!ag || !ag.id || isCurrentAgentWorking.value) return;
   await store.dispatchAction({
     type: 'START_NEW_SESSION_ON_DESK',
-    payload: { agentId: ag.id }
+    payload: { defaultTab: 'chat' }
+  });
+}
+
+async function closeSessionTab(agent) {
+  if (!agent || !agent.id) return;
+  const isWorking = Boolean(agent.cliRunning || agent.state === 'WORKING');
+  if (isWorking && !window.confirm(`'${agent.name || agent.id}' 작업이 실행 중입니다. 중단하고 탭을 닫을까요?`)) {
+    return;
+  }
+  await store.dispatchAction({
+    type: 'CLEAR_TASK_DESK',
+    payload: { deskId: agent.id, archiveSession: false }
   });
 }
 
@@ -961,6 +984,20 @@ body,
     background-color: $navy-accent;
     border-color: $navy-border;
     border-style: solid;
+    color: $text-primary;
+  }
+}
+
+.chip-close {
+  margin-left: 2px;
+  padding: 0 3px;
+  border-radius: 3px;
+  color: $text-muted;
+  font-size: 12px;
+  line-height: 1;
+
+  &:hover {
+    background-color: $bg-elevated;
     color: $text-primary;
   }
 }

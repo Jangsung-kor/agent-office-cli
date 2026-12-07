@@ -158,19 +158,19 @@
               type="button"
               class="btn btn-xs btn-primary"
               :disabled="rosterData.loading"
-              title="현재 선택된 책상에 이 서재 영역의 자료를 배치합니다"
+              title="현재 열려 있는 세션 탭에 이 서재 영역의 자료를 배치합니다"
               @click="placeOnDesk(shelf.id, false)"
             >
-              현재 책상에 배치
+              현재 탭에 배치
             </button>
             <button
               type="button"
               class="btn btn-xs"
               :disabled="rosterData.loading"
-              title="새 공유 책상을 추가하고 이 서재 영역을 배치합니다"
+              title="새 세션 탭을 열고 이 서재 영역을 배치합니다"
               @click="placeOnDesk(shelf.id, true)"
             >
-              새 책상에 배치
+              새 탭으로 열기
             </button>
             <button
               v-if="shelf.source === 'custom'"

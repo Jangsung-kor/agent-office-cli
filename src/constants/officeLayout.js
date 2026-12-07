@@ -35,11 +35,22 @@ export const ZONES = {
     name: '휴게실',
     x: 28,
     y: 20,
-    w: 984,
+    w: 616,
     h: 236,
     fill: '#121720',
     border: '#253042',
     statusChips: LOUNGE_CHIPS
+  },
+  LIBRARY: {
+    id: 'LIBRARY',
+    name: '서재',
+    x: 658,
+    y: 20,
+    w: 354,
+    h: 236,
+    fill: '#121822',
+    border: '#293850',
+    statusChips: []
   },
   OFFICE: {
     id: 'OFFICE',
@@ -141,21 +152,24 @@ export function buildResponsiveOfficeSpec(availW, availH) {
         maxDeskCols: 4,
         deskPitchX: 158,
         maxRowPitchY: 138,
-        maxLoungeCols: 6,
-        loungePitchX: 146
+        maxLoungeCols: 4,
+        loungePitchX: 132
       })
     };
   }
 
-  // 세로형(tall) 모드: 관리자 사무실 제거 후 휴게실 + 사무실 2단 배치
+  // 세로형(tall) 모드: 상단 휴게실 + 서재 2분할, 하단 사무실 배치
   const width = 580;
   const height = Math.max(740, Math.min(1160, Math.round(width * (availH / Math.max(1, availW)))));
   const padX = 16;
   const innerW = width - padX * 2;
+  const gapX = 10;
   const gapY = 12;
 
   const loungeH = Math.max(236, Math.round(height * 0.30));
   const loungeY = 14;
+  const loungeW = Math.round((innerW - gapX) * 0.60);
+  const libraryW = innerW - gapX - loungeW;
   const officeY = loungeY + loungeH + gapY;
   const officeH = Math.max(360, height - officeY - 14);
 
@@ -165,11 +179,22 @@ export function buildResponsiveOfficeSpec(availW, availH) {
       name: '휴게실',
       x: padX,
       y: loungeY,
-      w: innerW,
+      w: loungeW,
       h: loungeH,
       fill: '#121720',
       border: '#253042',
       statusChips: LOUNGE_CHIPS
+    },
+    LIBRARY: {
+      id: 'LIBRARY',
+      name: '서재',
+      x: padX + loungeW + gapX,
+      y: loungeY,
+      w: libraryW,
+      h: loungeH,
+      fill: '#121822',
+      border: '#293850',
+      statusChips: []
     },
     OFFICE: {
       id: 'OFFICE',
@@ -193,8 +218,8 @@ export function buildResponsiveOfficeSpec(availW, availH) {
       maxDeskCols: 2,
       deskPitchX: 176,
       maxRowPitchY: 142,
-      maxLoungeCols: 4,
-      loungePitchX: 126
+      maxLoungeCols: 3,
+      loungePitchX: 98
     })
   };
 }

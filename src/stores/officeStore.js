@@ -49,6 +49,7 @@ export const useOfficeStore = defineStore('office', () => {
   const candidateProjects = ref([]);
   const cliBrainDir = ref('');
   const agents = ref({});
+  const physicalDesks = ref([]);
   const allAgents = ref([]);
   const activeAgentIds = ref(['Master']);
   const sessions = ref([]);
@@ -410,6 +411,9 @@ export const useOfficeStore = defineStore('office', () => {
     }
     cliBrainDir.value = snap.sessionStoreDir || snap.cliBrainDir || '';
     agents.value = nextAgents;
+    if (Array.isArray(snap.desks)) {
+      physicalDesks.value = snap.desks;
+    }
     sessions.value = Array.isArray(snap.sessions) ? snap.sessions : [];
     manualMapping.value = snap.manualMapping || {};
     if (Array.isArray(snap.skills)) {
@@ -617,6 +621,7 @@ export const useOfficeStore = defineStore('office', () => {
 
       if (await handleTaskDeskAction(type, payload, {
         agents,
+        physicalDesks,
         selectedAgentId,
         activeTabByAgent,
         workflowFormByAgent,
@@ -1137,6 +1142,7 @@ export const useOfficeStore = defineStore('office', () => {
     candidateProjects,
     cliBrainDir,
     agents,
+    physicalDesks,
     allAgents,
     activeAgentIds,
     rosterLoading,
