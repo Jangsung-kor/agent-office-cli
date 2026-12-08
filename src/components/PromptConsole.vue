@@ -133,6 +133,12 @@
         </div>
 
         <div class="action-buttons">
+          <span
+            :class="['send-target-pill', { 'is-new': sendTargetMeta.isNew }]"
+            :title="sendTargetMeta.tooltip"
+          >
+            {{ sendTargetMeta.label }}
+          </span>
           <div ref="skillWrapRef" class="skill-picker-wrap">
             <button
               type="button"
@@ -523,6 +529,27 @@ const shelfAutoInjectSummary = computed(() => {
   return files.join(' · ');
 });
 
+const sendTargetMeta = computed(() => {
+  const ag = (props.consoleData && props.consoleData.agent) || {};
+  const prefs = (props.consoleData && props.consoleData.promptPrefs) || {};
+  const isNew = !ag.convId || Boolean(prefs.createNewSession);
+  if (isNew) {
+    const shelf = ag.shelfName || ag.shelfId || '';
+    return {
+      isNew: true,
+      label: shelf ? `대상: 새 세션 (${shelf})` : '대상: 새 세션 시작',
+      tooltip: '새 대화 세션을 생성해 프롬프트를 전송합니다.'
+    };
+  }
+  const displayName = ag.sessionAlias || ag.name || ag.id || '세션';
+  const shortId = String(ag.convId).slice(0, 6);
+  return {
+    isNew: false,
+    label: `대상: [${displayName}] · ${shortId}`,
+    tooltip: `기존 세션(${ag.convId})에 이어서 프롬프트를 전송합니다.`
+  };
+});
+
 function toggleShelfAutoInject() {
   const ag = props.consoleData && props.consoleData.agent;
   if (!ag || !ag.id || isBusy.value) return;
@@ -605,6 +632,26 @@ function onTextareaKeydown(ev) {
   &:hover:not(:disabled) {
     color: $text-primary;
     background-color: $bg-hover;
+  }
+}
+
+.send-target-pill {
+  padding: 3px 8px;
+  border-radius: 4px;
+  background-color: $bg-input;
+  border: 1px solid $border-strong;
+  color: $term-blue;
+  font-family: $font-mono;
+  font-size: 11px;
+  font-weight: 700;
+  max-width: 240px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+
+  &.is-new {
+    color: $term-green;
+    border-style: dashed;
   }
 }
 

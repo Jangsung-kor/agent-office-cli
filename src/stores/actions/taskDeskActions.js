@@ -104,8 +104,8 @@ export async function handleTaskDeskAction(type, payload, ctx) {
           ...activeTabByAgent.value,
           [desk.id]: desk.defaultTab || 'chat'
         };
-        if (promptPrefs && promptPrefs.value) {
-          promptPrefs.value = { ...promptPrefs.value, createNewSession: true };
+        if (promptPrefs && promptPrefs.value && promptPrefs.value.createNewSession) {
+          promptPrefs.value = { ...promptPrefs.value, createNewSession: false };
         }
         if (activeSessionMessages) activeSessionMessages.value = [];
         if (activeSessionUsage) activeSessionUsage.value = null;
@@ -269,8 +269,8 @@ export async function handleTaskDeskAction(type, payload, ctx) {
             logs: []
           }
         };
-        if (promptPrefs && promptPrefs.value) {
-          promptPrefs.value = { ...promptPrefs.value, createNewSession: true };
+        if (promptPrefs && promptPrefs.value && promptPrefs.value.createNewSession) {
+          promptPrefs.value = { ...promptPrefs.value, createNewSession: false };
         }
         if (activeSessionMessages) activeSessionMessages.value = [];
         if (activeSessionUsage) activeSessionUsage.value = null;

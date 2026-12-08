@@ -736,12 +736,21 @@ function isLongUserText(text) {
   return typeof text === 'string' && (text.length > 260 || text.split(/\r?\n/).length > 4);
 }
 
+function cleanUserDisplayContent(raw) {
+  return String(raw || '')
+    .replace(/^\/plan\s+/i, '')
+    .replace(/^\[(?:담당 역할|서재 영역):[^\r\n]*\]\s*/m, '')
+    .replace(/^\/plan\s+/i, '')
+    .trim();
+}
+
 function getUserDisplayText(msg) {
   if (!msg || !msg.content) return '-';
-  if (expandedUserIds.has(msg.id) || !isLongUserText(msg.content)) {
-    return msg.content;
+  const text = cleanUserDisplayContent(msg.content) || '-';
+  if (expandedUserIds.has(msg.id) || !isLongUserText(text)) {
+    return text;
   }
-  return `${msg.content.slice(0, 240).trim()}...`;
+  return `${text.slice(0, 240).trim()}...`;
 }
 
 function toggleUserExpand(id) {

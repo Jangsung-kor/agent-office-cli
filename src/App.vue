@@ -121,8 +121,14 @@
           </div>
 
           <div v-if="!currentAgent.isDynamicWorker" class="session-mapper">
-            <select v-model="selectedMapConvId" class="map-select">
-              <option value="">세션 선택...</option>
+            <select
+              v-model="selectedMapConvId"
+              class="map-select"
+              :disabled="isCurrentAgentWorking"
+              title="세션을 선택하면 즉시 현재 탭에 연결됩니다"
+              @change="applyManualMapping"
+            >
+              <option value="">세션 미연결 (새 세션)</option>
               <optgroup
                 v-if="sessionGroups.current.length > 0"
                 :label="`현재 경로 · ${sessionGroups.currentLabel}`"
@@ -146,13 +152,6 @@
                 </option>
               </optgroup>
             </select>
-            <button
-              type="button"
-              class="map-btn"
-              @click="applyManualMapping"
-            >
-              연결
-            </button>
             <button
               type="button"
               class="map-btn is-new-session"

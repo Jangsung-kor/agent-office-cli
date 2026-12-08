@@ -737,6 +737,10 @@ export const useOfficeStore = defineStore('office', () => {
         selectedAgentId.value = nextId;
         userSelectedAgentExplicitly = true;
         saveSelectedAgent(targetWorkspace.value, nextId);
+        // 탭 전환 시 이전 탭의 createNewSession 플래그가 넘어와 기존 세션을 덮어쓰지 않도록 초기화
+        if (promptPrefs.value && promptPrefs.value.createNewSession) {
+          promptPrefs.value = { ...promptPrefs.value, createNewSession: false };
+        }
         const target = officeAgents.value.find(a => a.id === nextId);
         await loadSessionMessages(target && target.convId);
         break;
@@ -782,8 +786,16 @@ export const useOfficeStore = defineStore('office', () => {
         const data = await readJsonResponse(res, '세션 매핑 변경');
         if (!res.ok || !data.ok) {
           lastError.value = data.error || '세션 매핑 변경 실패';
-        } else if (payload && payload.convId) {
-          await loadSessionMessages(payload.convId);
+        } else {
+          if (promptPrefs.value && promptPrefs.value.createNewSession) {
+            promptPrefs.value = { ...promptPrefs.value, createNewSession: false };
+          }
+          if (payload && payload.convId) {
+            await loadSessionMessages(payload.convId);
+          } else {
+            activeSessionMessages.value = [];
+            activeSessionUsage.value = null;
+          }
         }
         break;
       }

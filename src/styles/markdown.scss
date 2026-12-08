@@ -142,13 +142,32 @@
     }
   }
 
+  a {
+    color: $link-color;
+    text-decoration: underline;
+    text-underline-offset: 2px;
+    text-decoration-color: rgba($link-color, 0.55);
+
+    &:visited {
+      color: $link-visited;
+      text-decoration-color: rgba($link-visited, 0.55);
+    }
+
+    &:hover {
+      color: $link-hover;
+      text-decoration-color: $link-hover;
+    }
+  }
+
   a.local-file-link {
-    color: $term-blue;
+    color: $link-color;
     text-decoration: underline;
     text-decoration-style: dotted;
+    text-underline-offset: 2px;
     cursor: pointer;
 
     &:hover {
+      color: $link-hover;
       text-decoration-style: solid;
     }
   }

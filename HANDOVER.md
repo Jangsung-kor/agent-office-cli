@@ -1,7 +1,7 @@
 # agent-office-cli 작업 인수인계서 (HANDOVER)
 
-- **최종 갱신일**: 2026-12-07
-- **최신 반영**: 아이폰 QR 직통 사진 업로드(온디맨드 LAN 임시 서버) · 물리 책상과 세션 탭 완전 분리 · 캔버스 3구역 `서재` 배치
+- **최종 갱신일**: 2026-12-08
+- **최신 반영**: 세션 오전송 방지(플래그 누수 차단·드롭다운 즉시 연결·전송 대상 배지) · 다크 네이비 링크 색상 토큰 · `/plan` 접두사 표시 제거
 - **프로젝트**: `agent-office-cli` (Vue 3 + Vite 4 + Node.js HTTP/SSE Bridge)
 - **관련 문서**: [AGENTS.md](./AGENTS.md) · [SPEC.md](./SPEC.md) · [GUIDE.md](./GUIDE.md) · [docs/roadmap/README.md](./docs/roadmap/README.md)
 
@@ -21,6 +21,15 @@
 ---
 
 ## 2. 최근 구현 및 해결 이력
+
+### 2026-12-08: 세션 오전송 방지 · 다크 링크 가독성 · `/plan` 접두사 정리
+- **잘못된 세션 전송 방지 (버그 수정 + UX 개선)**:
+  - [src/stores/officeStore.js](./src/stores/officeStore.js), [src/stores/actions/taskDeskActions.js](./src/stores/actions/taskDeskActions.js): 탭 전환(`SELECT_AGENT`), 세션 연결(`UPDATE_MAPPING`), 새 탭 생성(`CREATE_TASK_DESK`), 서재 배치(`BIND_SHELF_TO_DESK`) 시 전역 `createNewSession` 플래그가 남아 기존 세션의 `convId`를 덮어쓰던 누수 버그 수정.
+  - [src/App.vue](./src/App.vue): 세션 드롭다운 선택 즉시(`@change`) 자동 연결되도록 변경하고 별도 `연결` 버튼 제거.
+  - [src/components/PromptConsole.vue](./src/components/PromptConsole.vue): 하단 액션 바에 실제 전송 대상 배지(`대상: [세션명] · convId` / `대상: 새 세션 시작`) 상시 표시.
+- **가독성 및 표시 정제**:
+  - [src/styles/tokens.scss](./src/styles/tokens.scss), [src/styles/markdown.scss](./src/styles/markdown.scss): 다크 네이비 배경용 저채도 링크 토큰(`$link-color`, `$link-hover`, `$link-visited`) 추가 및 `.markdown-body a` 전역 적용.
+  - [server/transcript.js](./server/transcript.js), [src/components/AgentChatPanel.vue](./src/components/AgentChatPanel.vue): `agy --mode plan`이 `USER_INPUT`에 자동 기록하는 선두 `/plan ` 및 `[서재 영역: ...]` 주입 프리픽스 제거.
 
 ### 2026-12-07: 아이폰 QR 직통 사진 업로드 (보안 격리 온디맨드 임시 서버)
 - **온디맨드 모바일 업로드 서버 & 제어 API**:

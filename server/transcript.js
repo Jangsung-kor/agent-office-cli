@@ -569,7 +569,9 @@ function extractPromptSummaryAndRaw(rawContent) {
     .replace(/<SYSTEM_MESSAGE>[\s\S]*?<\/SYSTEM_MESSAGE>/gi, '')
     .replace(/<USER_REQUEST>\s*/gi, '')
     .replace(/\s*<\/USER_REQUEST>/gi, '')
-    .replace(/^\[담당 역할:[^\r\n]*\]\s*/m, '')
+    .replace(/^\/plan\s+/i, '')
+    .replace(/^\[(?:담당 역할|서재 영역):[^\r\n]*\]\s*/m, '')
+    .replace(/^\/plan\s+/i, '')
     .trim();
 
   if (!cleaned) return { raw: '-', summary: '-', preview: '-' };
