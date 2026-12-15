@@ -19,6 +19,7 @@ export async function handleMediaAndPreviewAction(type, payload, ctx) {
     naverDraftStateByAgent,
     instagramDraftState,
     instagramDraftStateByAgent,
+    modules,
     lastError
   } = ctx;
 
@@ -461,6 +462,38 @@ export async function handleMediaAndPreviewAction(type, payload, ctx) {
       try {
         await fetch('/api/mobile-upload/stop', { method: 'POST' });
       } catch (_) {}
+      return true;
+    }
+    case 'SET_WORKFLOW_PHOTOS': {
+      const targetId = (payload && payload.agentId) || selectedAgentId.value;
+      const list = Array.isArray(payload && payload.photos) ? payload.photos : [];
+      if (!targetId) return true;
+      workflowPhotosByAgent.value = {
+        ...workflowPhotosByAgent.value,
+        [targetId]: list.slice(0, 60)
+      };
+      return true;
+    }
+    case 'TOGGLE_MODULE': {
+      const moduleId = String((payload && (payload.moduleId || payload.id)) || '').trim();
+      const enabled = payload && payload.enabled !== undefined ? Boolean(payload.enabled) : true;
+      if (!moduleId) return true;
+      try {
+        const res = await fetch('/api/modules/toggle', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ moduleId, enabled })
+        });
+        const data = await readJsonResponse(res, '모듈 상태 변경');
+        if (!res.ok || !data.ok) {
+          lastError.value = (data && data.error) || '모듈 상태 변경 실패';
+        } else if (modules && Array.isArray(data.modules)) {
+          modules.value = data.modules;
+          lastError.value = '';
+        }
+      } catch (err) {
+        lastError.value = (err && err.message) || '모듈 상태 변경 중 오류 발생';
+      }
       return true;
     }
     default:

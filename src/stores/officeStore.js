@@ -55,6 +55,7 @@ export const useOfficeStore = defineStore('office', () => {
   const sessions = ref([]);
   const manualMapping = ref({});
   const skills = ref([]);
+  const modules = ref([]);
   const tokenSummary = ref({
     inputTokens: 0,
     cacheReadTokens: 0,
@@ -436,6 +437,9 @@ export const useOfficeStore = defineStore('office', () => {
     if (Array.isArray(snap.skills)) {
       skills.value = snap.skills;
     }
+    if (Array.isArray(snap.modules)) {
+      modules.value = snap.modules;
+    }
     if (snap.tokenSummary) {
       tokenSummary.value = snap.tokenSummary;
     }
@@ -720,6 +724,7 @@ export const useOfficeStore = defineStore('office', () => {
         naverDraftStateByAgent,
         instagramDraftState,
         instagramDraftStateByAgent,
+        modules,
         lastError
       })) {
         return;
@@ -1278,6 +1283,7 @@ export const useOfficeStore = defineStore('office', () => {
     sessions,
     manualMapping,
     skills,
+    modules,
     tokenSummary,
     models,
     selectedAgentId,

@@ -467,6 +467,7 @@ import { makeErrorKey, translateErrorByRules } from '@/utils/errorHints';
 import { readNumberStorage, writeStorage } from '@/utils/storage';
 import { parseBlogDraft } from '@/utils/blogDraftParser';
 import { parseInstagramDraft } from '@/utils/instagramDraftParser';
+import { getEnabledClientModules } from '@/modules/registry';
 import { parseDelegationBlocks, parseAgentAdditionBlocks, buildDetailsFromRole } from '../../shared/teamBuilder.mjs';
 
 const props = defineProps({
@@ -775,16 +776,38 @@ const latestInstagramDraft = computed(() => {
   return null;
 });
 
+const latestModuleDraft = computed(() => {
+  const serverModules = (props.panelData && props.panelData.modules) || [];
+  const enabledMods = getEnabledClientModules(serverModules).filter(m => typeof m.parseDraft === 'function');
+  if (enabledMods.length === 0) return null;
+  const list = chatMessages.value;
+  const photos = (props.panelData && props.panelData.workflowPhotos) || [];
+  for (let i = list.length - 1; i >= 0; i--) {
+    const msg = list[i];
+    if (!msg || msg.role === 'user' || msg.isError || !msg.content) continue;
+    for (let j = 0; j < enabledMods.length; j++) {
+      const mod = enabledMods[j];
+      const parsed = mod.parseDraft(msg.content, photos);
+      if (parsed) {
+        return { moduleId: mod.id, templateId: mod.template.id, draft: parsed };
+      }
+    }
+  }
+  return null;
+});
+
 const workflowFormData = computed(() => ({
   agentId: (props.panelData.agent && props.panelData.agent.id) || '',
   draft: (props.panelData && props.panelData.workflowForm) || {},
   skills: (props.panelData && props.panelData.skills) || [],
+  modules: (props.panelData && props.panelData.modules) || [],
   targetWorkspace: (props.panelData && props.panelData.targetWorkspace) || '',
   attachments: props.panelData.workflowPhotos || [],
   uploadingAttachments: Boolean(props.panelData.uploadingAttachments),
   isBusy: Boolean(props.panelData.isBusy),
   latestBlogDraft: latestBlogDraft.value,
   latestInstagramDraft: latestInstagramDraft.value,
+  latestModuleDraft: latestModuleDraft.value,
   naverDraftState: props.panelData.naverDraftState || { loading: false, message: '', error: '', needsLogin: false },
   instagramDraftState: props.panelData.instagramDraftState || { loading: false, message: '', error: '', needsLogin: false }
 }));

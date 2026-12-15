@@ -25,6 +25,7 @@ const {
 const { handleAgentRoutes } = require('./routes/agentRoutes');
 const { handleUtilityRoutes } = require('./routes/utilityRoutes');
 const { handleIntegrationRoutes } = require('./routes/integrationRoutes');
+const { listModulesMeta, handleModuleRoutes } = require('./moduleLoader');
 const {
   getTasksFile,
   readTaskDesks,
@@ -828,6 +829,7 @@ function buildSnapshot(providerId = activeProviderId) {
     cliBrainDir: caps.sessionStoreDir,
     sessionStoreDir: caps.sessionStoreDir,
     tokenSummary,
+    modules: listModulesMeta(PROJECT_ROOT, CONFIG_FILE).map(({ dirPath, ...pub }) => pub),
     desks: physicalDesks,
     agents: agentMap,
     sessions: sessionList,
@@ -1695,8 +1697,22 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
+  if (await handleModuleRoutes(req, res, urlPath, {
+    PROJECT_ROOT,
+    CONFIG_FILE,
+    getTargetWorkspace,
+    getWorkspaceRoster: () => workspaceRoster,
+    broadcastSnapshot,
+    broadcastSseEvent,
+    readRequestBody,
+    sendJson
+  })) {
+    return;
+  }
+
   if (await handleUtilityRoutes(req, res, urlPath, {
     PROJECT_ROOT,
+    CONFIG_FILE,
     getTargetWorkspace,
     getWorkspaceRoster: () => workspaceRoster,
     isValidAgentId,

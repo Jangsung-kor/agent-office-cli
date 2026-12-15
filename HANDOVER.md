@@ -1,7 +1,7 @@
 # agent-office-cli 작업 인수인계서 (HANDOVER)
 
 - **최종 갱신일**: 2026-12-15
-- **최신 반영**: 실행 중단 시 프롬프트 자동 복원·`복사`/`수정` 버튼 · 물리 책상 삭제 및 `세션 정리` 명칭 통일 · 바탕화면 바로가기 표준 문서화
+- **최신 반영**: 탈부착 모듈 아키텍처(코어 동적 로더·레지스트리) · `travel-vlog` 모듈(EXIF 사진 시간순 정렬·스토리보드·`.srt`·브라우저 내장 동영상 편집/렌더링)
 - **프로젝트**: `agent-office-cli` (Vue 3 + Vite 4 + Node.js HTTP/SSE Bridge)
 - **관련 문서**: [AGENTS.md](./AGENTS.md) · [SPEC.md](./SPEC.md) · [GUIDE.md](./GUIDE.md) · [docs/roadmap/README.md](./docs/roadmap/README.md)
 
@@ -21,6 +21,15 @@
 ---
 
 ## 2. 최근 구현 및 해결 이력
+
+### 2026-12-15: 탈부착 모듈 아키텍처 · `travel-vlog` 모듈 (사진 타임라인 · 스토리보드 · 브라우저 내장 동영상 렌더링)
+- **코어 탈부착 모듈 로더 및 UI 슬롯 (1회성 훅)**:
+  - [server/moduleLoader.js](./server/moduleLoader.js), [server/bridge.js](./server/bridge.js), [server/routes/utilityRoutes.js](./server/routes/utilityRoutes.js): `modules/<id>/manifest.json` 동적 탐색, `office_config.json` `disabledModules` 기반 런타임 ON/OFF(`GET /api/modules`, `POST /api/modules/toggle`), 비활성 모듈 라우트 `404` 차단, 모듈 내장 `SKILL.md` 수동 설치 지원, 로컬 사진 폴더 썸네일 허용 루트 등록(`registerModuleImageRoot`).
+  - [src/modules/registry.js](./src/modules/registry.js), [src/stores/officeStore.js](./src/stores/officeStore.js), [src/stores/actions/mediaAndPreviewActions.js](./src/stores/actions/mediaAndPreviewActions.js), [src/App.vue](./src/App.vue), [src/components/AgentChatPanel.vue](./src/components/AgentChatPanel.vue), [src/components/AgentWorkflowFormTab.vue](./src/components/AgentWorkflowFormTab.vue): `import.meta.glob` 자동 탐색(`modules/<id>/` 삭제 시 코어 수정 없이 자동 제외), `모듈 (N/M)` ON/OFF 팝오버, `PhotoToolbar`/`PreviewCard` 동적 슬롯 및 `SET_WORKFLOW_PHOTOS`/`TOGGLE_MODULE` 액션 연결.
+- **첫 독립 모듈 `modules/travel-vlog/` (외부 실행 파일·추가 npm 패키지 0개)**:
+  - [modules/travel-vlog/manifest.json](./modules/travel-vlog/manifest.json), [modules/travel-vlog/SKILL.md](./modules/travel-vlog/SKILL.md): `<travel-vlog-storyboard>` 4개 고정 섹션 출력 규격.
+  - [modules/travel-vlog/server/exifReader.js](./modules/travel-vlog/server/exifReader.js), [modules/travel-vlog/server/routes.js](./modules/travel-vlog/server/routes.js): 순수 Node.js JPEG EXIF(`DateTimeOriginal`, GPS) + `mtimeMs` 폴백 파서 및 `POST /api/modules/travel-vlog/scan-photos` (로컬 폴더 스캔·시간순 정렬·일차/시간대 부여).
+  - [modules/travel-vlog/client/index.js](./modules/travel-vlog/client/index.js), [PhotoToolbar.vue](./modules/travel-vlog/client/PhotoToolbar.vue), [parser.js](./modules/travel-vlog/client/parser.js), [videoRenderer.js](./modules/travel-vlog/client/videoRenderer.js), [PreviewCard.vue](./modules/travel-vlog/client/PreviewCard.vue): 폴더 스캔·시각순 정렬 툴바, 컷별 초수·자막 인라인 수정, `.srt` 다운로드, 브라우저 내장 `Canvas + MediaRecorder + Web Audio` 동영상 생성(`16:9`/`9:16`, 블러 배경 사전 캐싱, 줌인, 페이드 전환, 한글 자막 번인, 선택 BGM 페이드아웃, 인앱 `<video>` 미리보기·다운로드·중단).
 
 ### 2026-12-09 ~ 2026-12-15: 실행 중단 프롬프트 복원 · 책상 삭제 UI · 바로가기 표준화
 - **실행 중단 시 직전 프롬프트 유실 방지**:

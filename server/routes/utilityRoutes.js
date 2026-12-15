@@ -6,6 +6,10 @@ const {
   stopMobileUploadSession,
   getMobileUploadStatus
 } = require('../mobileUploadServer');
+const {
+  getModuleImageRoots,
+  resolveModuleSkillFile
+} = require('../moduleLoader');
 const { translateErrorByRules, explainErrorWithProvider } = require('../errorTranslator');
 
 function copyDirRecursiveSync(srcDir, destDir) {
@@ -203,7 +207,8 @@ async function handleUtilityRoutes(req, res, urlPath, ctx) {
       const allowedRoots = [
         baseWorkspace,
         path.resolve(os.homedir(), '.gemini', 'antigravity-cli', 'brain'),
-        path.resolve(os.homedir(), '.gemini', 'antigravity', 'brain')
+        path.resolve(os.homedir(), '.gemini', 'antigravity', 'brain'),
+        ...getModuleImageRoots()
       ];
 
       const isUnderAllowedRoot = candidate => {
@@ -283,7 +288,8 @@ async function handleUtilityRoutes(req, res, urlPath, ctx) {
       const allowedRoots = [
         baseWorkspace,
         path.resolve(os.homedir(), '.gemini', 'antigravity-cli', 'brain'),
-        path.resolve(os.homedir(), '.gemini', 'antigravity', 'brain')
+        path.resolve(os.homedir(), '.gemini', 'antigravity', 'brain'),
+        ...getModuleImageRoots()
       ];
       const targetPath = path.isAbsolute(rawPath) ? path.resolve(rawPath) : path.resolve(baseWorkspace, rawPath);
       const cmpTarget = process.platform === 'win32' ? targetPath.toLowerCase() : targetPath;
@@ -333,7 +339,11 @@ async function handleUtilityRoutes(req, res, urlPath, ctx) {
       }
       const builtInRoot = path.resolve(PROJECT_ROOT, '.agents', 'skills');
       const srcDir = path.resolve(builtInRoot, skillName);
-      if (!srcDir.startsWith(builtInRoot + path.sep) || !fs.existsSync(path.join(srcDir, 'SKILL.md'))) {
+      const hasBuiltIn = srcDir.startsWith(builtInRoot + path.sep) && fs.existsSync(path.join(srcDir, 'SKILL.md'));
+      const moduleSkillFile = !hasBuiltIn && ctx.CONFIG_FILE
+        ? resolveModuleSkillFile(PROJECT_ROOT, ctx.CONFIG_FILE, skillName)
+        : null;
+      if (!hasBuiltIn && !moduleSkillFile) {
         sendJson(res, 404, { ok: false, error: `내장 스킬을 찾을 수 없습니다: ${skillName}` });
         return true;
       }
@@ -344,8 +354,13 @@ async function handleUtilityRoutes(req, res, urlPath, ctx) {
         sendJson(res, 400, { ok: false, error: '허용되지 않은 대상 경로입니다.' });
         return true;
       }
-      if (srcDir.toLowerCase() !== destDir.toLowerCase()) {
-        copyDirRecursiveSync(srcDir, destDir);
+      if (hasBuiltIn) {
+        if (srcDir.toLowerCase() !== destDir.toLowerCase()) {
+          copyDirRecursiveSync(srcDir, destDir);
+        }
+      } else if (moduleSkillFile) {
+        fs.mkdirSync(destDir, { recursive: true });
+        fs.copyFileSync(moduleSkillFile, path.join(destDir, 'SKILL.md'));
       }
       if (typeof broadcastSnapshot === 'function') {
         broadcastSnapshot();

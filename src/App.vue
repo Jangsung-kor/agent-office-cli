@@ -368,6 +368,7 @@ const chatPanelData = computed(() => ({
   rawStreamLogs: store.activeRawStreamLogs,
   targetWorkspace: store.targetWorkspace,
   skills: store.skills,
+  modules: store.modules,
   cliCommand: (store.providerCapabilities && store.providerCapabilities.cliCommand) || 'agy',
   errorExplainMode: store.errorExplainMode,
   errorExplanations: store.errorExplanations,

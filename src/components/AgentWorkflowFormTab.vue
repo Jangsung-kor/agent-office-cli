@@ -4,7 +4,7 @@
       <label class="wf-select-group">
         <span class="wf-label">템플릿</span>
         <select v-model="selectedTemplate" class="wf-select" :disabled="formData.isBusy">
-          <option v-for="tpl in WORKFLOW_TEMPLATES" :key="tpl.id" :value="tpl.id">
+          <option v-for="tpl in allTemplates" :key="tpl.id" :value="tpl.id">
             {{ tpl.label }}
           </option>
         </select>
@@ -18,6 +18,31 @@
           </option>
         </select>
       </label>
+
+      <div v-if="installedModules.length > 0" class="wf-module-wrap">
+        <button
+          type="button"
+          :class="['wf-btn-sub', { 'is-active': showModuleMenu }]"
+          title="설치된 확장 모듈 ON/OFF"
+          @click="showModuleMenu = !showModuleMenu"
+        >
+          모듈 ({{ enabledModuleCount }}/{{ installedModules.length }})
+        </button>
+        <div v-if="showModuleMenu" class="wf-module-popover">
+          <label
+            v-for="mod in installedModules"
+            :key="mod.id"
+            class="wf-module-item"
+          >
+            <input
+              type="checkbox"
+              :checked="mod.enabled"
+              @change="toggleModule(mod.id, $event.target.checked)"
+            />
+            <span class="wf-module-name">{{ mod.name }}</span>
+          </label>
+        </div>
+      </div>
     </div>
 
     <div class="wf-skill-bar">
@@ -97,6 +122,16 @@
         @change="onPhotoInputChange"
       />
 
+      <component
+        :is="activeModule.PhotoToolbar"
+        v-if="activeModule && activeModule.PhotoToolbar"
+        :agent-id="formData.agentId"
+        :attachments="attachments"
+        :max-photos="maxWorkflowPhotos"
+        :is-busy="formData.isBusy"
+        @action="onPreviewAction"
+      />
+
       <div
         :class="['wf-dropzone', { 'is-dragging': isDragging }]"
         @dragenter.prevent="isDragging = true"
@@ -117,6 +152,7 @@
               loading="lazy"
             />
             <span class="wf-chip-idx mono">{{ idx + 1 }}</span>
+            <span v-if="file.dayIndex" class="wf-chip-day mono">D{{ file.dayIndex }}</span>
             <span class="wf-chip-name" :title="file.name">{{ file.name }}</span>
             <button
               type="button"
@@ -181,6 +217,16 @@
       :naver-draft-state="formData.naverDraftState"
       @action="onPreviewAction"
     />
+
+    <component
+      :is="activeModule.PreviewCard"
+      v-else-if="activeModule && activeModule.PreviewCard && formData.latestModuleDraft && formData.latestModuleDraft.templateId === selectedTemplate"
+      :draft="formData.latestModuleDraft.draft"
+      :agent-id="formData.agentId"
+      :is-busy="formData.isBusy"
+      :attachments="attachments"
+      @action="onPreviewAction"
+    />
   </div>
 </template>
 
@@ -193,6 +239,10 @@ import {
   getWorkflowTemplateMeta,
   buildWorkflowPrompt
 } from '@/utils/workflowPromptBuilder';
+import {
+  getEnabledClientModules,
+  findEnabledModuleByTemplateId
+} from '@/modules/registry';
 
 const props = defineProps({
   formData: {
@@ -214,10 +264,32 @@ const patchDraft = (patch) => {
   });
 };
 
+const showModuleMenu = ref(false);
+
+const installedModules = computed(() =>
+  Array.isArray(props.formData && props.formData.modules) ? props.formData.modules : []
+);
+const enabledModuleCount = computed(() =>
+  installedModules.value.filter(m => m && m.enabled).length
+);
+
+const allTemplates = computed(() => {
+  const modTemplates = getEnabledClientModules(installedModules.value).map(m => m.template);
+  return [...WORKFLOW_TEMPLATES, ...modTemplates];
+});
+
+function resolveTemplateMeta(templateId) {
+  return allTemplates.value.find(t => t && t.id === templateId) || getWorkflowTemplateMeta(templateId);
+}
+
 const selectedTemplate = computed({
-  get: () => draft.value.templateId || WORKFLOW_TEMPLATES[0].id,
+  get: () => {
+    const cur = draft.value.templateId;
+    if (cur && allTemplates.value.some(t => t && t.id === cur)) return cur;
+    return WORKFLOW_TEMPLATES[0].id;
+  },
   set: templateId => {
-    const nextMeta = getWorkflowTemplateMeta(templateId);
+    const nextMeta = resolveTemplateMeta(templateId);
     const curTone = draft.value.tone;
     const validTone = nextMeta.tones.some(t => t.id === curTone)
       ? curTone
@@ -226,9 +298,19 @@ const selectedTemplate = computed({
   }
 });
 
-const currentTemplateMeta = computed(() => getWorkflowTemplateMeta(selectedTemplate.value));
+const activeModule = computed(() =>
+  findEnabledModuleByTemplateId(selectedTemplate.value, installedModules.value)
+);
+const currentTemplateMeta = computed(() => resolveTemplateMeta(selectedTemplate.value));
 const toneOptions = computed(() => currentTemplateMeta.value.tones || []);
 const maxWorkflowPhotos = computed(() => Number(currentTemplateMeta.value.maxPhotos) || 30);
+
+function toggleModule(moduleId, enabled) {
+  emit('action', {
+    type: 'TOGGLE_MODULE',
+    payload: { moduleId, enabled }
+  });
+}
 
 const selectedTone = computed({
   get: () => {
@@ -352,12 +434,20 @@ function onPreviewAction(action) {
 
 function submitWorkflow() {
   if (!canSubmit.value) return;
-  const prompt = buildWorkflowPrompt(selectedTemplate.value, {
-    guideline: guideline.value,
-    tone: selectedTone.value,
-    memo: memo.value,
-    attachments: attachments.value
-  });
+  const mod = activeModule.value;
+  const prompt = (mod && typeof mod.buildPrompt === 'function')
+    ? mod.buildPrompt({
+        guideline: guideline.value,
+        tone: selectedTone.value,
+        memo: memo.value,
+        attachments: attachments.value
+      })
+    : buildWorkflowPrompt(selectedTemplate.value, {
+        guideline: guideline.value,
+        tone: selectedTone.value,
+        memo: memo.value,
+        attachments: attachments.value
+      });
   emit('action', {
     type: 'SEND_PROMPT',
     payload: {
@@ -534,6 +624,48 @@ function submitWorkflow() {
   color: $term-blue;
   font-size: 10.5px;
   font-weight: 700;
+}
+
+.wf-chip-day {
+  padding: 0 4px;
+  border-radius: 3px;
+  background-color: $bg-elevated;
+  color: $term-green;
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.wf-module-wrap {
+  position: relative;
+  margin-left: auto;
+}
+
+.wf-module-popover {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 4px);
+  z-index: 30;
+  min-width: 190px;
+  padding: 6px 8px;
+  background-color: $bg-surface;
+  border: 1px solid $border-strong;
+  border-radius: 5px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.wf-module-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  color: $text-primary;
+  cursor: pointer;
+}
+
+.wf-module-name {
+  white-space: nowrap;
 }
 
 .wf-chip-name {

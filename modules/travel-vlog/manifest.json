@@ -1,0 +1,8 @@
+{
+  "id": "travel-vlog",
+  "name": "여행 브이로그 기획 (사진)",
+  "description": "사진 EXIF 촬영 시각순 타임라인 정리, 브이로그 스토리보드 및 .srt 자막 생성",
+  "version": "1.0.0",
+  "skillName": "travel-vlog-storyboard",
+  "enabledByDefault": true
+}
