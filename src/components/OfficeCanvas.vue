@@ -29,8 +29,19 @@
           @keydown.esc="closeRenamePopover"
         />
         <div class="desk-rename-actions">
-          <button type="button" class="desk-rename-btn" @click="closeRenamePopover">취소</button>
-          <button type="button" class="desk-rename-btn is-primary" @click="submitRenamePopover">저장</button>
+          <button
+            v-if="canRemovePhysicalDesk"
+            type="button"
+            class="desk-rename-btn is-danger"
+            title="물리 책상 삭제 (세션 기록은 유지)"
+            @click="removeDeskFromPopover"
+          >
+            삭제
+          </button>
+          <div class="desk-rename-right">
+            <button type="button" class="desk-rename-btn" @click="closeRenamePopover">취소</button>
+            <button type="button" class="desk-rename-btn is-primary" @click="submitRenamePopover">저장</button>
+          </div>
         </div>
       </div>
     </div>
@@ -57,7 +68,7 @@
 </template>
 
 <script setup>
-import { ref, reactive, watch, nextTick, onMounted, onUnmounted } from 'vue';
+import { ref, reactive, computed, watch, nextTick, onMounted, onUnmounted } from 'vue';
 import {
   LOGICAL_WIDTH,
   LOGICAL_HEIGHT,
@@ -155,6 +166,17 @@ function openRenamePopover(targetDesk) {
       renameInputRef.value.select();
     }
   });
+}
+
+const canRemovePhysicalDesk = computed(() =>
+  Array.isArray(props.canvasState.desks) && props.canvasState.desks.length > 1
+);
+
+function removeDeskFromPopover() {
+  const deskId = renamePopover.deskId;
+  closeRenamePopover();
+  if (!deskId || !canRemovePhysicalDesk.value) return;
+  emitAction('REMOVE_PHYSICAL_DESK', { deskId });
 }
 
 function submitRenamePopover() {
@@ -1267,8 +1289,16 @@ onUnmounted(() => {
 
 .desk-rename-actions {
   display: flex;
-  justify-content: flex-end;
+  align-items: center;
+  justify-content: space-between;
   gap: 5px;
+}
+
+.desk-rename-right {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin-left: auto;
 }
 
 .desk-rename-btn {
@@ -1283,6 +1313,15 @@ onUnmounted(() => {
   &:hover {
     background-color: $bg-hover;
     color: $text-primary;
+  }
+
+  &.is-danger {
+    color: $term-danger;
+
+    &:hover {
+      border-color: $state-danger;
+      color: $term-danger;
+    }
   }
 
   &.is-primary {

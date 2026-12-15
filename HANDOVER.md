@@ -1,7 +1,7 @@
 # agent-office-cli 작업 인수인계서 (HANDOVER)
 
-- **최종 갱신일**: 2026-12-08
-- **최신 반영**: 세션 오전송 방지(플래그 누수 차단·드롭다운 즉시 연결·전송 대상 배지) · 다크 네이비 링크 색상 토큰 · `/plan` 접두사 표시 제거
+- **최종 갱신일**: 2026-12-15
+- **최신 반영**: 실행 중단 시 프롬프트 자동 복원·`복사`/`수정` 버튼 · 물리 책상 삭제 및 `세션 정리` 명칭 통일 · 바탕화면 바로가기 표준 문서화
 - **프로젝트**: `agent-office-cli` (Vue 3 + Vite 4 + Node.js HTTP/SSE Bridge)
 - **관련 문서**: [AGENTS.md](./AGENTS.md) · [SPEC.md](./SPEC.md) · [GUIDE.md](./GUIDE.md) · [docs/roadmap/README.md](./docs/roadmap/README.md)
 
@@ -21,6 +21,16 @@
 ---
 
 ## 2. 최근 구현 및 해결 이력
+
+### 2026-12-09 ~ 2026-12-15: 실행 중단 프롬프트 복원 · 책상 삭제 UI · 바로가기 표준화
+- **실행 중단 시 직전 프롬프트 유실 방지**:
+  - [src/stores/officeStore.js](./src/stores/officeStore.js), [src/components/PromptConsole.vue](./src/components/PromptConsole.vue): `lastSentPromptByAgent`·`abortedTurnByAgent` 추가, `STOP_PROMPT`/`TERMINATE_SESSION` 시 입력창이 비어 있을 때만 직전 프롬프트를 자동 복원(`onlyIfEmpty: true`).
+  - [src/App.vue](./src/App.vue), [src/components/AgentChatPanel.vue](./src/components/AgentChatPanel.vue): CLI 초기화 전 중단 시 `[중단됨]` 턴 보존 및 모든 `USER` 메시지에 `복사`·`수정`(입력창 채우기) 버튼 추가.
+- **물리 책상 삭제 UI 및 명칭 통일**:
+  - [src/components/OfficeCanvas.vue](./src/components/OfficeCanvas.vue): 책상 더블클릭 팝오버에 `삭제` 버튼 추가(2개 이상일 때만 표시, `REMOVE_PHYSICAL_DESK` 연결).
+  - [src/App.vue](./src/App.vue), [src/components/HandoverModal.vue](./src/components/HandoverModal.vue): 우측 상단 `책상 치우기` 버튼·모달 제목을 `세션 정리`로 통일.
+- **바탕화면 바로가기 · 아이콘 생성 표준 문서화**:
+  - [HANDOVER.md](./HANDOVER.md) 3절에 [scripts/setup-helper.ps1](./scripts/setup-helper.ps1) 기반 표준 생성 명령 및 `WorkingDirectory` 일치 원칙 명시.
 
 ### 2026-12-08: 세션 오전송 방지 · 다크 링크 가독성 · `/plan` 접두사 정리
 - **잘못된 세션 전송 방지 (버그 수정 + UX 개선)**:
@@ -128,6 +138,13 @@
   - [scripts/launch-office.cmd](./scripts/launch-office.cmd): `3110` 포트 브리지 서버(`node server/bridge.js`) 실행 및 `http://127.0.0.1:3110` 브라우저 오픈.
   - [scripts/install-and-update.cmd](./scripts/install-and-update.cmd): 최초 설치·업데이트·바탕화면 바로가기(`Agent Office CLI`, `Agent Office 업데이트`) 생성. `.git`이 없는 `.zip` 배포본에서도 Git 설치 시 `origin/main` 자동 연결 후 `git pull`, Git 미설치 시 공개 저장소 `main.zip`을 내려받아 `office_*.json` 로컬 설정을 보존한 채 패치합니다.
   - [scripts/pack-release.ps1](./scripts/pack-release.ps1): 프로덕션 빌드(`dist/`) 포함 배포용 `release/agent-office-cli-bundle.zip` 생성(`.gitignore` 제외).
+- **바탕화면 바로가기 · 아이콘 생성 표준** ([scripts/setup-helper.ps1](./scripts/setup-helper.ps1#L44-L62)):
+  - 다른 PC나 새 경로에서 아이콘 생성 요청 시 임의 스크립트를 새로 짜지 않고 아래 공용 명령을 사용합니다.
+    - `powershell -NoProfile -ExecutionPolicy Bypass -File scripts\setup-helper.ps1 -Action shortcuts -RootDir "<실제_설치경로>"`
+  - 생성 규격 (`WScript.Shell` COM 객체, 바탕화면 경로 `[Environment]::GetFolderPath('Desktop')`):
+    1. `Agent Office CLI.lnk`: 대상 `<RootDir>\scripts\launch-office.cmd`, 작업 폴더 `<RootDir>`, 아이콘 `C:\Windows\System32\shell32.dll,21`
+    2. `Agent Office 업데이트.lnk`: 대상 `<RootDir>\scripts\install-and-update.cmd`, 작업 폴더 `<RootDir>`, 아이콘 `C:\Windows\System32\shell32.dll,238`
+  - **주의**: `office_*.json`(세션 별칭·책상·설정)은 실행 폴더(`PROJECT_ROOT`)에 저장되므로, 바로가기의 `WorkingDirectory`와 대상 경로는 반드시 실제 사용하는 저장소/설치 폴더와 일치시켜야 합니다.
 - 백엔드(`server/`) 변경 사항을 실제 서비스 포트(`3110`)에 반영하려면 기존 `yarn.cmd dev` 또는 `yarn.cmd bridge` 프로세스를 재시작해야 합니다.
 - 정적 서빙 모드(`yarn.cmd bridge`) 사용 시 최신 프론트엔드 번들(`dist/`) 생성을 위해 `npm.cmd run build` 또는 `yarn.cmd build`를 실행하세요.
 

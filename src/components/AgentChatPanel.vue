@@ -111,6 +111,22 @@
             >
               {{ expandedUserIds.has(msg.id) ? '요약 보기' : '원문 펼치기' }}
             </button>
+            <button
+              type="button"
+              class="inline-toggle-btn"
+              title="프롬프트 원문 복사"
+              @click="copyUserPrompt(msg)"
+            >
+              {{ copiedMsgId === msg.id ? '복사됨' : '복사' }}
+            </button>
+            <button
+              type="button"
+              class="inline-toggle-btn"
+              title="하단 입력창으로 불러와 수정 후 재전송"
+              @click="restorePromptToConsole(msg.content)"
+            >
+              수정
+            </button>
           </div>
           <div class="user-prompt-box">
             {{ getUserDisplayText(msg) }}
@@ -379,6 +395,42 @@
           <span class="cursor"></span>
         </div>
       </div>
+
+      <!-- CLI 초기화 전 실행 중단 시 프롬프트·부분 응답 보존 블록 -->
+      <div v-else-if="visibleAbortedTurn" class="stream-turn">
+        <div class="user-turn">
+          <div class="turn-head">
+            <span class="prompt-prefix">❯</span>
+            <span class="turn-role c-blue">USER</span>
+            <span class="aborted-tag">[중단됨]</span>
+            <span v-if="visibleAbortedTurn.timestamp" class="turn-time">{{ formatClock(visibleAbortedTurn.timestamp) }}</span>
+            <button
+              type="button"
+              class="inline-toggle-btn"
+              @click="copyUserPrompt({ id: 'aborted-user', content: visibleAbortedTurn.prompt })"
+            >
+              {{ copiedMsgId === 'aborted-user' ? '복사됨' : '복사' }}
+            </button>
+            <button
+              type="button"
+              class="inline-toggle-btn"
+              @click="restorePromptToConsole(visibleAbortedTurn.prompt)"
+            >
+              수정
+            </button>
+          </div>
+          <div class="user-prompt-box">
+            {{ cleanUserDisplayContent(visibleAbortedTurn.prompt) }}
+          </div>
+        </div>
+        <div v-if="visibleAbortedTurn.partialText" class="answer-box">
+          <div class="answer-meta">
+            <span class="aborted-tag">[ABORTED]</span>
+          </div>
+          <!-- eslint-disable-next-line vue/no-v-html -->
+          <div class="markdown-body" v-html="renderStreamMarkdown(visibleAbortedTurn.partialText)"></div>
+        </div>
+      </div>
     </div>
 
     <!-- [탭 2] 도구 호출 이력 · Raw 스트림 · 요약 실행 로그 -->
@@ -486,6 +538,30 @@ async function copyMessageResponse(msg) {
   }
 }
 
+async function copyUserPrompt(msg) {
+  if (!msg || !msg.content) return;
+  const text = cleanUserDisplayContent(msg.content);
+  if (!text || !navigator.clipboard || !navigator.clipboard.writeText) return;
+  try {
+    await navigator.clipboard.writeText(text);
+    copiedMsgId.value = msg.id;
+    setTimeout(() => {
+      if (copiedMsgId.value === msg.id) copiedMsgId.value = '';
+    }, 1400);
+  } catch (_) {}
+}
+
+function restorePromptToConsole(rawText) {
+  const text = cleanUserDisplayContent(rawText);
+  const agentId = (props.panelData && props.panelData.agent && props.panelData.agent.id) || '';
+  if (!text || !agentId) return;
+  emitAction('STAGE_AGENT_PROMPT', {
+    agentId,
+    prompt: text,
+    onlyIfEmpty: false
+  });
+}
+
 function getDelegationCards(msg) {
   if (!msg || msg.isError || !msg.content) return [];
   if (props.panelData && props.panelData.agent && props.panelData.agent.isTaskDesk) return [];
@@ -558,6 +634,21 @@ const chatMessages = computed(() => {
     ? props.panelData.messages
     : [];
   return list.filter(msg => msg && (msg.role === 'user' || Boolean(msg.content)));
+});
+
+const visibleAbortedTurn = computed(() => {
+  const aborted = props.panelData && props.panelData.abortedTurn;
+  if (!aborted || !aborted.prompt || (props.panelData && props.panelData.activeStream)) {
+    return null;
+  }
+  const cleanAborted = cleanUserDisplayContent(aborted.prompt);
+  if (!cleanAborted) return null;
+  const users = chatMessages.value.filter(m => m && m.role === 'user');
+  const lastUser = users[users.length - 1];
+  if (lastUser && cleanUserDisplayContent(lastUser.content) === cleanAborted) {
+    return null;
+  }
+  return aborted;
 });
 
 const toolHistoryEntries = computed(() => {
@@ -1091,6 +1182,13 @@ onUnmounted(() => {
 .turn-time {
   font-size: 10.5px;
   color: $text-muted;
+}
+
+.aborted-tag {
+  font-family: $font-mono;
+  font-size: 10.5px;
+  font-weight: 700;
+  color: $term-yellow;
 }
 
 .inline-toggle-btn {

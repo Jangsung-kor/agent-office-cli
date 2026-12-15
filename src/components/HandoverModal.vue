@@ -27,7 +27,7 @@
         @click="archiveAndClearDesk"
       >
         <span class="choice-title">세션 보관</span>
-        <span class="choice-desc">현재 세션을 보관하고 책상을 비움</span>
+        <span class="choice-desc">현재 세션을 보관하고 탭을 정리</span>
       </button>
     </div>
 
@@ -82,9 +82,9 @@ const modalTitle = computed(() => {
   const name = agent.value.name || agent.value.id || '책상';
   const h = props.modalData && props.modalData.handover;
   if (h) {
-    return `책상 치우기 — ${name} (${h.healthLabel}, ${h.fileSizeMB}MB)`;
+    return `세션 정리 — ${name} (${h.healthLabel}, ${h.fileSizeMB}MB)`;
   }
-  return `책상 치우기 — ${name}`;
+  return `세션 정리 — ${name}`;
 });
 
 function closeModal() {

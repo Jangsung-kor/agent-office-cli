@@ -94,7 +94,7 @@
               title="인수인계서 생성 또는 세션 보관"
               @click="handleAction({ type: 'OPEN_DESK_CLEANUP' })"
             >
-              {{ store.handoverLoading ? '처리 중...' : '책상 치우기' }}
+              {{ store.handoverLoading ? '처리 중...' : '세션 정리' }}
             </button>
           </div>
         </header>
@@ -364,6 +364,7 @@ const chatPanelData = computed(() => ({
   sessionUsage: store.activeSessionUsage,
   messagesLoading: store.messagesLoading,
   activeStream: store.activeStream,
+  abortedTurn: store.activeAbortedTurn,
   rawStreamLogs: store.activeRawStreamLogs,
   targetWorkspace: store.targetWorkspace,
   skills: store.skills,

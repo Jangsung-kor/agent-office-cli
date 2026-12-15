@@ -80,6 +80,8 @@ export const useOfficeStore = defineStore('office', () => {
   const activeSessionUsage = ref(null);
   const messagesLoading = ref(false);
   const streamingResponseByAgent = ref({});
+  const lastSentPromptByAgent = ref({});
+  const abortedTurnByAgent = ref({});
   const rawStreamLogsByAgent = ref({});
   const submittingByAgent = ref({});
   const attachmentsByAgent = ref({});
@@ -149,6 +151,7 @@ export const useOfficeStore = defineStore('office', () => {
   );
 
   const activeStream = computed(() => streamingResponseByAgent.value[selectedAgentId.value] || null);
+  const activeAbortedTurn = computed(() => abortedTurnByAgent.value[selectedAgentId.value] || null);
   const activeRawStreamLogs = computed(() => rawStreamLogsByAgent.value[selectedAgentId.value] || []);
 
   const pipelineStats = computed(() => {
@@ -588,6 +591,69 @@ export const useOfficeStore = defineStore('office', () => {
   }
 
   /**
+   * 실행 중단/세션 종료 시 직전 프롬프트를 입력창에 조건부 복원하고 로컬 중단 턴을 보존
+   * @author Jangsung
+   * @param {String} targetAgentId
+   * @param {String|null} targetConvId
+   */
+  async function preserveAbortedPrompt(targetAgentId, targetConvId = null) {
+    if (!targetAgentId) return;
+    const curStream = streamingResponseByAgent.value[targetAgentId] || null;
+    const snapAgent = agents.value[targetAgentId] || null;
+    const srvStream = (snapAgent && snapAgent.activeStream) || null;
+    const abortedPrompt = (curStream && curStream.prompt)
+      || (srvStream && srvStream.prompt)
+      || lastSentPromptByAgent.value[targetAgentId]
+      || '';
+    const partialText = (curStream && curStream.text)
+      || (srvStream && srvStream.text)
+      || '';
+    const resolvedConvId = targetConvId
+      || (curStream && curStream.convId)
+      || (snapAgent && snapAgent.convId)
+      || null;
+
+    if (abortedPrompt) {
+      pendingPromptDraft.value = {
+        agentId: targetAgentId,
+        text: abortedPrompt,
+        onlyIfEmpty: true,
+        nonce: Date.now()
+      };
+      abortedTurnByAgent.value = {
+        ...abortedTurnByAgent.value,
+        [targetAgentId]: {
+          convId: resolvedConvId,
+          prompt: abortedPrompt,
+          partialText,
+          timestamp: new Date().toISOString()
+        }
+      };
+    }
+
+    const next = { ...streamingResponseByAgent.value };
+    delete next[targetAgentId];
+    streamingResponseByAgent.value = next;
+    submittingByAgent.value = { ...submittingByAgent.value, [targetAgentId]: false };
+
+    if (targetAgentId === selectedAgentId.value && resolvedConvId) {
+      await loadSessionMessages(resolvedConvId);
+    }
+  }
+
+  /**
+   * 특정 에이전트의 로컬 중단 턴 임시 기록 제거
+   * @author Jangsung
+   * @param {String} targetAgentId
+   */
+  function clearAbortedTurn(targetAgentId) {
+    if (!targetAgentId || !(targetAgentId in abortedTurnByAgent.value)) return;
+    const next = { ...abortedTurnByAgent.value };
+    delete next[targetAgentId];
+    abortedTurnByAgent.value = next;
+  }
+
+  /**
    * 선택된 세션의 대화 스레드 조회
    * @author Jangsung
    * @param {String} convId
@@ -787,6 +853,7 @@ export const useOfficeStore = defineStore('office', () => {
         if (!res.ok || !data.ok) {
           lastError.value = data.error || '세션 매핑 변경 실패';
         } else {
+          clearAbortedTurn(payload && payload.agentId);
           if (promptPrefs.value && promptPrefs.value.createNewSession) {
             promptPrefs.value = { ...promptPrefs.value, createNewSession: false };
           }
@@ -932,10 +999,7 @@ export const useOfficeStore = defineStore('office', () => {
           const stoppedAgent = data.agentId || targetAgentId;
           if (stoppedAgent) {
             appendRawStreamLog(stoppedAgent, '[세션 종료] 사용자 요청으로 작업을 종료했습니다.');
-            const next = { ...streamingResponseByAgent.value };
-            delete next[stoppedAgent];
-            streamingResponseByAgent.value = next;
-            submittingByAgent.value = { ...submittingByAgent.value, [stoppedAgent]: false };
+            await preserveAbortedPrompt(stoppedAgent, targetConvId);
           }
         }
         break;
@@ -1049,8 +1113,15 @@ export const useOfficeStore = defineStore('office', () => {
         const targetId = payload && payload.agentId;
         const text = typeof (payload && payload.prompt) === 'string' ? payload.prompt : '';
         if (!targetId) break;
-        await dispatchAction({ type: 'SELECT_AGENT', payload: { agentId: targetId } });
-        pendingPromptDraft.value = { agentId: targetId, text, nonce: Date.now() };
+        if (targetId !== selectedAgentId.value) {
+          await dispatchAction({ type: 'SELECT_AGENT', payload: { agentId: targetId } });
+        }
+        pendingPromptDraft.value = {
+          agentId: targetId,
+          text,
+          onlyIfEmpty: Boolean(payload && payload.onlyIfEmpty),
+          nonce: Date.now()
+        };
         break;
       }
       case 'DISPATCH_AGENT_TASK': {
@@ -1104,6 +1175,11 @@ export const useOfficeStore = defineStore('office', () => {
         const targetAgentId = reqBody.agentId || selectedAgentId.value;
         const cmdEcho = buildCliCommandEcho(reqBody);
         appendRawStreamLog(targetAgentId, `❯ ${cmdEcho}`);
+        clearAbortedTurn(targetAgentId);
+        lastSentPromptByAgent.value = {
+          ...lastSentPromptByAgent.value,
+          [targetAgentId]: reqBody.prompt || ''
+        };
         submittingByAgent.value = { ...submittingByAgent.value, [targetAgentId]: true };
         streamingResponseByAgent.value = {
           ...streamingResponseByAgent.value,
@@ -1162,10 +1238,7 @@ export const useOfficeStore = defineStore('office', () => {
           lastError.value = data.error || '작업 중단 실패';
         } else {
           appendRawStreamLog(targetAgentId, '[CLI 중단] 사용자 요청으로 프로세스를 종료했습니다.');
-          const next = { ...streamingResponseByAgent.value };
-          delete next[targetAgentId];
-          streamingResponseByAgent.value = next;
-          submittingByAgent.value = { ...submittingByAgent.value, [targetAgentId]: false };
+          await preserveAbortedPrompt(targetAgentId, targetConvId);
         }
         break;
       }
@@ -1216,6 +1289,7 @@ export const useOfficeStore = defineStore('office', () => {
     activeSessionUsage,
     messagesLoading,
     activeStream,
+    activeAbortedTurn,
     activeRawStreamLogs,
     submittingByAgent,
     attachmentsByAgent,

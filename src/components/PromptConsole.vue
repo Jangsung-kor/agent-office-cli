@@ -245,6 +245,7 @@ watch(
     const pending = props.consoleData && props.consoleData.pendingPromptDraft;
     const curId = props.consoleData && props.consoleData.agent && props.consoleData.agent.id;
     if (!pending || !pending.text || pending.agentId !== curId) return;
+    if (pending.onlyIfEmpty && promptDraft.value.trim()) return;
     promptDraft.value = pending.text;
     nextTick(() => {
       if (promptTextareaRef.value) promptTextareaRef.value.focus();
