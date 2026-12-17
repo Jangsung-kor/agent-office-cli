@@ -1,7 +1,7 @@
 # agent-office-cli 작업 인수인계서 (HANDOVER)
 
-- **최종 갱신일**: 2026-12-15
-- **최신 반영**: 탈부착 모듈 아키텍처(코어 동적 로더·레지스트리) · `travel-vlog` 모듈(EXIF 사진 시간순 정렬·스토리보드·`.srt`·브라우저 내장 동영상 편집/렌더링)
+- **최종 갱신일**: 2026-12-17
+- **최신 반영**: 기존 워크플로우(`naver-blog`, `instagram-post`) 독립 모듈 이관 · 네이버 체험단 반자동 신청 도우미(`campaign-apply`) 구현 · 토큰 팝업 에이전트 표시명(`roleLabel`) 수정
 - **프로젝트**: `agent-office-cli` (Vue 3 + Vite 4 + Node.js HTTP/SSE Bridge)
 - **관련 문서**: [AGENTS.md](./AGENTS.md) · [SPEC.md](./SPEC.md) · [GUIDE.md](./GUIDE.md) · [docs/roadmap/README.md](./docs/roadmap/README.md)
 
@@ -16,11 +16,21 @@
 3. **Codex 토큰 일자별(`byDate`) 증분 합산 원칙**
    - Codex `token_count` 이벤트의 `total_token_usage`는 세션 누적값이므로, 일자별 버킷(`byDate`) 집계 시 반드시 직전 이벤트 대비 증가분(delta)만 누적해 중복 합산을 방지합니다([server/providers/codexProvider.js](./server/providers/codexProvider.js)).
 4. **로컬 런타임 산출물 Git 제외**
-   - `office_config.json`, `office_state*.json`, `office_mapping*.json`, `office_sessions_meta*.json`, `office_tasks*.json`, `HANDOVER.draft.md`, `handovers/`, `.agent-office-uploads/`, `.agent-office-naver-profile/`, `.agent-office-instagram-profile/`는 로컬 전용 산출물로 [.gitignore](./.gitignore)에서 제외합니다.
+   - `office_config.json`, `office_state*.json`, `office_mapping*.json`, `office_sessions_meta*.json`, `office_tasks*.json`, `office_campaigns*.json`, `HANDOVER.draft.md`, `handovers/`, `.agent-office-uploads/`, `.agent-office-naver-profile/`, `.agent-office-instagram-profile/`, `.agent-office-campaign-profile/`는 로컬 전용 산출물로 [.gitignore](./.gitignore)에서 제외합니다.
 
 ---
 
 ## 2. 최근 구현 및 해결 이력
+
+### 2026-12-17: 기존 워크플로우 모듈화 이관 · `campaign-apply` 모듈 · 토큰 팝업 에이전트 표시명 수정
+- **기존 네이버 블로그·인스타그램 워크플로우 독립 모듈 이관**:
+  - [modules/naver-blog/](./modules/naver-blog/manifest.json), [modules/instagram-post/](./modules/instagram-post/manifest.json) 신설(`/api/modules/naver-blog/*`, `/api/modules/instagram-post/*`, 기존 `.agent-office-naver-profile/`·`.agent-office-instagram-profile/` 로그인 프로필 경로 유지).
+  - [server/bridge.js](./server/bridge.js), [officeStore.js](./src/stores/officeStore.js), [mediaAndPreviewActions.js](./src/stores/actions/mediaAndPreviewActions.js), [taskDeskActions.js](./src/stores/actions/taskDeskActions.js), [App.vue](./src/App.vue), [AgentChatPanel.vue](./src/components/AgentChatPanel.vue), [AgentWorkflowFormTab.vue](./src/components/AgentWorkflowFormTab.vue)에서 플랫폼별 하드코딩을 제거해 100% 동적 모듈 렌더링으로 통합하고, 이관 완료된 구 파일 10개(`server/routes/integrationRoutes.js`, `server/integrations/*`, `AgentBlogPreviewCard.vue`, `AgentInstagramPreviewCard.vue`, 구 파서/빌더) 삭제.
+- **체험단 반자동 신청 도우미 `modules/campaign-apply/` 구현 ([docs/specs/campaign-apply-spec.md](./docs/specs/campaign-apply-spec.md) `SPEC-01`~`SPEC-12` 완료)**:
+  - [manifest.json](./modules/campaign-apply/manifest.json), [SKILL.md](./modules/campaign-apply/SKILL.md)(`<campaign-apply-pitch>`), [campaignStore.js](./modules/campaign-apply/server/campaignStore.js), [chromeLock.js](./modules/campaign-apply/server/chromeLock.js), [siteAdapters.js](./modules/campaign-apply/server/siteAdapters.js), [campaignBrowser.js](./modules/campaign-apply/server/campaignBrowser.js), [routes.js](./modules/campaign-apply/server/routes.js).
+  - [parser.js](./modules/campaign-apply/client/parser.js), [TopToolbar.vue](./modules/campaign-apply/client/TopToolbar.vue), [PreviewCard.vue](./modules/campaign-apply/client/PreviewCard.vue), [index.js](./modules/campaign-apply/client/index.js): 블로거 프로필 로컬 저장, 네이버(쇼핑/스토어·카페·블로그 iframe·네이버 폼) 및 범용 공고 URL 추출, 맞춤 신청 멘트 2안 편집·복사, 전용 Chrome 프로필(`.agent-office-campaign-profile/`) 반자동 폼 채우기(최종 제출 버튼 미클릭·인증/CAPTCHA 우회 금지), 신청·당첨·마감 D-day 트래커 및 당첨 공고 -> `naver-blog` 작업 폼 전달.
+- **토큰 팝업 내부 탭 ID(`task_mx...`) 노출 수정**:
+  - [server/bridge.js](./server/bridge.js), [src/components/TokenUsageModal.vue](./src/components/TokenUsageModal.vue): 활성·보관 탭(`office_tasks*.json`)과 로스터를 조회해 `session.roleLabel`을 산출하고 `resolveAgentDisplayName()`으로 사람용 에이전트 이름만 표시.
 
 ### 2026-12-15: 탈부착 모듈 아키텍처 · `travel-vlog` 모듈 (사진 타임라인 · 스토리보드 · 브라우저 내장 동영상 렌더링)
 - **코어 탈부착 모듈 로더 및 UI 슬롯 (1회성 훅)**:

@@ -114,7 +114,8 @@
 
 <script setup>
 import { ref, computed, watch } from 'vue';
-import { buildBlogRevisionPrompt } from '@/utils/blogDraftParser';
+import { readJsonResponse } from '@/utils/http';
+import { buildBlogRevisionPrompt } from './parser';
 
 const props = defineProps({
   draft: {
@@ -128,10 +129,6 @@ const props = defineProps({
   isBusy: {
     type: Boolean,
     default: false
-  },
-  naverDraftState: {
-    type: Object,
-    default: () => ({ loading: false, message: '', error: '', needsLogin: false })
   }
 });
 
@@ -140,19 +137,28 @@ const emit = defineEmits(['action']);
 const selectedTitleIdx = ref(0);
 const revisionInput = ref('');
 const copiedKind = ref('');
+const naverState = ref({
+  loading: false,
+  message: '',
+  error: '',
+  needsLogin: false
+});
 
 const selectedTitle = computed(() =>
   (props.draft && Array.isArray(props.draft.titles) && props.draft.titles[selectedTitleIdx.value]) || ''
-);
-
-const naverState = computed(() =>
-  props.naverDraftState || { loading: false, message: '', error: '', needsLogin: false }
 );
 
 watch(
   () => props.draft && props.draft.titles && props.draft.titles.length,
   () => {
     selectedTitleIdx.value = 0;
+  }
+);
+
+watch(
+  () => props.agentId,
+  () => {
+    naverState.value = { loading: false, message: '', error: '', needsLogin: false };
   }
 );
 
@@ -185,19 +191,62 @@ function submitRevision() {
   });
 }
 
-function openNaverLogin() {
-  emit('action', { type: 'OPEN_NAVER_LOGIN' });
+async function openNaverLogin() {
+  if (naverState.value.loading) return;
+  naverState.value = { loading: true, message: '네이버 로그인 창 여는 중...', error: '', needsLogin: false };
+  try {
+    const res = await fetch('/api/modules/naver-blog/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({})
+    });
+    const data = await readJsonResponse(res, '네이버 로그인 창 열기');
+    if (!res.ok || !data.ok) {
+      naverState.value = { loading: false, message: '', error: (data && data.error) || '로그인 창 열기 실패', needsLogin: true };
+      return;
+    }
+    naverState.value = { loading: false, message: data.message || '로그인 완료 후 다시 임시저장을 눌러주세요.', error: '', needsLogin: false };
+  } catch (err) {
+    naverState.value = { loading: false, message: '', error: (err && err.message) || '로그인 창 열기 오류', needsLogin: true };
+  }
 }
 
-function exportToNaverDraft() {
+async function exportToNaverDraft() {
   if (naverState.value.loading || props.isBusy) return;
-  emit('action', {
-    type: 'EXPORT_NAVER_DRAFT',
-    payload: {
-      title: selectedTitle.value,
-      blocks: (props.draft && props.draft.blocks) || []
+  naverState.value = { loading: true, message: '네이버 임시저장 준비 중...', error: '', needsLogin: false };
+  try {
+    const res = await fetch('/api/modules/naver-blog/draft', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        title: selectedTitle.value,
+        blocks: (props.draft && props.draft.blocks) || []
+      })
+    });
+    const data = await readJsonResponse(res, '네이버 임시저장');
+    if (!res.ok || !data.ok) {
+      naverState.value = {
+        loading: false,
+        message: '',
+        error: (data && data.error) || '임시저장 실패',
+        needsLogin: Boolean(data && data.needsLogin)
+      };
+      return;
     }
-  });
+    naverState.value = {
+      loading: false,
+      message: data.message || '네이버 블로그 임시저장 완료',
+      error: '',
+      needsLogin: false
+    };
+  } catch (err) {
+    naverState.value = {
+      loading: false,
+      message: '',
+      error: (err && err.message) || '임시저장 중 오류 발생',
+      needsLogin: false
+    };
+  }
 }
 </script>
 

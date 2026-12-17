@@ -112,10 +112,6 @@ export const useOfficeStore = defineStore('office', () => {
     receivedCount: 0,
     error: ''
   });
-  const naverDraftState = ref({ loading: false, message: '', error: '', needsLogin: false });
-  const naverDraftStateByAgent = ref({});
-  const instagramDraftState = ref({ loading: false, message: '', error: '', needsLogin: false });
-  const instagramDraftStateByAgent = ref({});
   const activeTabByAgent = ref({});
   const workflowFormByAgent = ref({});
 
@@ -720,10 +716,6 @@ export const useOfficeStore = defineStore('office', () => {
         attachmentsByAgent,
         workflowPhotosByAgent,
         uploadingAttachmentsByAgent,
-        naverDraftState,
-        naverDraftStateByAgent,
-        instagramDraftState,
-        instagramDraftStateByAgent,
         modules,
         lastError
       })) {
@@ -741,8 +733,6 @@ export const useOfficeStore = defineStore('office', () => {
         streamingResponseByAgent,
         rawStreamLogsByAgent,
         submittingByAgent,
-        naverDraftStateByAgent,
-        instagramDraftStateByAgent,
         officeAgents,
         promptPrefs,
         activeSessionMessages,
@@ -1312,10 +1302,6 @@ export const useOfficeStore = defineStore('office', () => {
     errorExplanations,
     filePreview,
     mobileUploadSession,
-    naverDraftState,
-    naverDraftStateByAgent,
-    instagramDraftState,
-    instagramDraftStateByAgent,
     activeTabByAgent,
     workflowFormByAgent,
     fetchInitialData,

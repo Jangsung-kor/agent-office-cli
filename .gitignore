@@ -16,12 +16,15 @@ office_sessions_meta.json
 office_sessions_meta.*.json
 office_tasks.json
 office_tasks.*.json
+office_campaigns.json
+office_campaigns.*.json
 office_config.json
 HANDOVER.draft.md
 handovers/
 .agent-office-uploads/
 .agent-office-naver-profile/
 .agent-office-instagram-profile/
+.agent-office-campaign-profile/
 *.log
 
 # Environment files

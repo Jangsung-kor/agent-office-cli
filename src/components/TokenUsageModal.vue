@@ -103,7 +103,7 @@
                   <div>{{ formatRangeShort(row.session) }}</div>
                   <div class="dur-sub">{{ formatDuration(row.session.durationMs) }}</div>
                 </td>
-                <td class="mono">{{ row.session.role || '-' }}</td>
+                <td>{{ resolveAgentDisplayName(row.session) }}</td>
                 <td class="mono model-col">{{ (row.session.tokenUsage && row.session.tokenUsage.model) || '-' }}</td>
                 <td>
                   <span :class="['state-pill', `state-${(row.session.state || 'IDLE').toLowerCase()}`]">
@@ -338,6 +338,23 @@ function getRatioPct(tokens) {
 
 function formatRangeShort(s) {
   return formatPeriodRange(s.startedAtIso, s.lastActiveIso, s.durationMs, false).replace(/\s*\([^)]+\)$/, '');
+}
+
+/**
+ * 내부 탭 ID(task_mx...) 대신 서재/에이전트 표시 이름 반환
+ * @author Jangsung
+ */
+function resolveAgentDisplayName(session) {
+  if (!session) return '-';
+  if (session.roleLabel) return session.roleLabel;
+  const agentsMap = (props.tokenData && props.tokenData.agents) || {};
+  const ag = session.role && agentsMap[session.role] ? agentsMap[session.role] : null;
+  if (ag && (ag.shelfName || ag.name)) return ag.shelfName || ag.name;
+  if (session.taskDeskTitle && !String(session.taskDeskTitle).startsWith('task_')) {
+    return session.taskDeskTitle;
+  }
+  if (session.role && !String(session.role).startsWith('task_')) return session.role;
+  return '-';
 }
 
 function focusSessionAgent(s) {

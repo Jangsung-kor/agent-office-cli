@@ -1,0 +1,8 @@
+{
+  "id": "instagram-post",
+  "name": "인스타그램 게시글",
+  "description": "사진 캐러셀 순서·캡션·해시태그 초안 작성 및 로컬 Chrome 업로드 준비",
+  "version": "1.0.0",
+  "skillName": "instagram-post",
+  "enabledByDefault": true
+}

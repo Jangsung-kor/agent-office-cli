@@ -1,0 +1,8 @@
+{
+  "id": "naver-blog",
+  "name": "네이버 체험단 포스팅",
+  "description": "체험단 가이드라인·사진 기반 네이버 블로그 초안 작성 및 로컬 Chrome 임시저장",
+  "version": "1.0.0",
+  "skillName": "naver-experience-blog",
+  "enabledByDefault": true
+}

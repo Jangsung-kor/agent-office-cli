@@ -1,23 +1,25 @@
 <template>
   <div class="workflow-form-scroll">
     <div class="wf-top-row">
-      <label class="wf-select-group">
-        <span class="wf-label">템플릿</span>
-        <select v-model="selectedTemplate" class="wf-select" :disabled="formData.isBusy">
-          <option v-for="tpl in allTemplates" :key="tpl.id" :value="tpl.id">
-            {{ tpl.label }}
-          </option>
-        </select>
-      </label>
+      <template v-if="allTemplates.length > 0">
+        <label class="wf-select-group">
+          <span class="wf-label">템플릿</span>
+          <select v-model="selectedTemplate" class="wf-select" :disabled="formData.isBusy">
+            <option v-for="tpl in allTemplates" :key="tpl.id" :value="tpl.id">
+              {{ tpl.label }}
+            </option>
+          </select>
+        </label>
 
-      <label class="wf-select-group">
-        <span class="wf-label">말투</span>
-        <select v-model="selectedTone" class="wf-select" :disabled="formData.isBusy">
-          <option v-for="t in toneOptions" :key="t.id" :value="t.id">
-            {{ t.label }}
-          </option>
-        </select>
-      </label>
+        <label class="wf-select-group">
+          <span class="wf-label">말투</span>
+          <select v-model="selectedTone" class="wf-select" :disabled="formData.isBusy">
+            <option v-for="t in toneOptions" :key="t.id" :value="t.id">
+              {{ t.label }}
+            </option>
+          </select>
+        </label>
+      </template>
 
       <div v-if="installedModules.length > 0" class="wf-module-wrap">
         <button
@@ -45,6 +47,11 @@
       </div>
     </div>
 
+    <div v-if="allTemplates.length === 0" class="wf-empty-modules">
+      활성화된 모듈이 없습니다. 우측 상단 <strong>모듈</strong> 버튼에서 필요한 기능을 켜주세요.
+    </div>
+
+    <template v-else>
     <div class="wf-skill-bar">
       <span v-if="isSkillInstalledInWorkspace" class="wf-skill-ok mono">
         스킬 &lt;{{ selectedTemplate }}&gt; 설치됨
@@ -64,6 +71,15 @@
       </template>
     </div>
 
+    <component
+      :is="activeModule.TopToolbar"
+      v-if="activeModule && activeModule.TopToolbar"
+      :agent-id="formData.agentId"
+      :form-draft="draft"
+      :is-busy="formData.isBusy"
+      @action="onPreviewAction"
+    />
+
     <div class="wf-field">
       <label class="wf-field-label" for="wf-guideline">{{ currentTemplateMeta.guidelineLabel }}</label>
       <textarea
@@ -76,7 +92,7 @@
       ></textarea>
     </div>
 
-    <div class="wf-field">
+    <div v-if="!currentTemplateMeta.hidePhotos" class="wf-field">
       <div class="wf-field-head">
         <span class="wf-field-label">{{ currentTemplateMeta.photosLabel }} ({{ attachments.length }}/{{ maxWorkflowPhotos }})</span>
         <div class="wf-photo-actions">
@@ -199,46 +215,22 @@
       </button>
     </div>
 
-    <AgentInstagramPreviewCard
-      v-if="selectedTemplate === 'instagram-post' && formData.latestInstagramDraft"
-      :draft="formData.latestInstagramDraft"
-      :agent-id="formData.agentId"
-      :is-busy="formData.isBusy"
-      :attachments="attachments"
-      :instagram-draft-state="formData.instagramDraftState"
-      @action="onPreviewAction"
-    />
-
-    <AgentBlogPreviewCard
-      v-else-if="selectedTemplate === 'naver-experience-blog' && formData.latestBlogDraft"
-      :draft="formData.latestBlogDraft"
-      :agent-id="formData.agentId"
-      :is-busy="formData.isBusy"
-      :naver-draft-state="formData.naverDraftState"
-      @action="onPreviewAction"
-    />
-
     <component
       :is="activeModule.PreviewCard"
-      v-else-if="activeModule && activeModule.PreviewCard && formData.latestModuleDraft && formData.latestModuleDraft.templateId === selectedTemplate"
+      v-if="activeModule && activeModule.PreviewCard && formData.latestModuleDraft && formData.latestModuleDraft.templateId === selectedTemplate"
       :draft="formData.latestModuleDraft.draft"
+      :form-draft="draft"
       :agent-id="formData.agentId"
       :is-busy="formData.isBusy"
       :attachments="attachments"
       @action="onPreviewAction"
     />
+    </template>
   </div>
 </template>
 
 <script setup>
 import { ref, computed } from 'vue';
-import AgentBlogPreviewCard from '@/components/AgentBlogPreviewCard.vue';
-import AgentInstagramPreviewCard from '@/components/AgentInstagramPreviewCard.vue';
-import {
-  WORKFLOW_TEMPLATES,
-  getWorkflowTemplateMeta,
-  buildWorkflowPrompt
-} from '@/utils/workflowPromptBuilder';
 import {
   getEnabledClientModules,
   findEnabledModuleByTemplateId
@@ -273,27 +265,39 @@ const enabledModuleCount = computed(() =>
   installedModules.value.filter(m => m && m.enabled).length
 );
 
-const allTemplates = computed(() => {
-  const modTemplates = getEnabledClientModules(installedModules.value).map(m => m.template);
-  return [...WORKFLOW_TEMPLATES, ...modTemplates];
-});
+const EMPTY_TEMPLATE_META = {
+  id: '',
+  label: '',
+  maxPhotos: 30,
+  tones: [],
+  guidelineLabel: '가이드라인',
+  guidelinePlaceholder: '',
+  photosLabel: '사진',
+  memoLabel: '메모',
+  memoPlaceholder: ''
+};
+
+const allTemplates = computed(() =>
+  getEnabledClientModules(installedModules.value).map(m => m.template)
+);
 
 function resolveTemplateMeta(templateId) {
-  return allTemplates.value.find(t => t && t.id === templateId) || getWorkflowTemplateMeta(templateId);
+  return allTemplates.value.find(t => t && t.id === templateId) || allTemplates.value[0] || EMPTY_TEMPLATE_META;
 }
 
 const selectedTemplate = computed({
   get: () => {
     const cur = draft.value.templateId;
     if (cur && allTemplates.value.some(t => t && t.id === cur)) return cur;
-    return WORKFLOW_TEMPLATES[0].id;
+    return (allTemplates.value[0] && allTemplates.value[0].id) || '';
   },
   set: templateId => {
     const nextMeta = resolveTemplateMeta(templateId);
     const curTone = draft.value.tone;
-    const validTone = nextMeta.tones.some(t => t.id === curTone)
+    const tones = Array.isArray(nextMeta.tones) ? nextMeta.tones : [];
+    const validTone = tones.some(t => t.id === curTone)
       ? curTone
-      : nextMeta.tones[0].id;
+      : ((tones[0] && tones[0].id) || '');
     patchDraft({ templateId, tone: validTone });
   }
 });
@@ -435,19 +439,14 @@ function onPreviewAction(action) {
 function submitWorkflow() {
   if (!canSubmit.value) return;
   const mod = activeModule.value;
-  const prompt = (mod && typeof mod.buildPrompt === 'function')
-    ? mod.buildPrompt({
-        guideline: guideline.value,
-        tone: selectedTone.value,
-        memo: memo.value,
-        attachments: attachments.value
-      })
-    : buildWorkflowPrompt(selectedTemplate.value, {
-        guideline: guideline.value,
-        tone: selectedTone.value,
-        memo: memo.value,
-        attachments: attachments.value
-      });
+  if (!mod || typeof mod.buildPrompt !== 'function') return;
+  const prompt = mod.buildPrompt({
+    guideline: guideline.value,
+    tone: selectedTone.value,
+    memo: memo.value,
+    attachments: attachments.value,
+    formDraft: draft.value
+  });
   emit('action', {
     type: 'SEND_PROMPT',
     payload: {
@@ -749,5 +748,20 @@ function submitWorkflow() {
   font-size: 12.5px;
   font-weight: 600;
   cursor: pointer;
+}
+
+.wf-empty-modules {
+  padding: 20px 14px;
+  background-color: $bg-input;
+  border: 1px dashed $border-strong;
+  border-radius: 6px;
+  color: $text-secondary;
+  font-size: 12px;
+  text-align: center;
+  line-height: 1.5;
+
+  strong {
+    color: $text-primary;
+  }
 }
 </style>

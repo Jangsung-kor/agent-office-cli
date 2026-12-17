@@ -124,8 +124,9 @@
 </template>
 
 <script setup>
-import { ref, computed } from 'vue';
-import { buildInstagramRevisionPrompt } from '@/utils/instagramDraftParser';
+import { ref, computed, watch } from 'vue';
+import { readJsonResponse } from '@/utils/http';
+import { buildInstagramRevisionPrompt } from './parser';
 
 const props = defineProps({
   draft: {
@@ -143,10 +144,6 @@ const props = defineProps({
   attachments: {
     type: Array,
     default: () => []
-  },
-  instagramDraftState: {
-    type: Object,
-    default: () => ({ loading: false, message: '', error: '', needsLogin: false })
   }
 });
 
@@ -154,9 +151,18 @@ const emit = defineEmits(['action']);
 
 const revisionInput = ref('');
 const copiedKind = ref('');
+const igState = ref({
+  loading: false,
+  message: '',
+  error: '',
+  needsLogin: false
+});
 
-const igState = computed(() =>
-  props.instagramDraftState || { loading: false, message: '', error: '', needsLogin: false }
+watch(
+  () => props.agentId,
+  () => {
+    igState.value = { loading: false, message: '', error: '', needsLogin: false };
+  }
 );
 
 const resolvedPhotoPaths = computed(() => {
@@ -199,19 +205,62 @@ function submitRevision() {
   });
 }
 
-function openInstagramLogin() {
-  emit('action', { type: 'OPEN_INSTAGRAM_LOGIN' });
+async function openInstagramLogin() {
+  if (igState.value.loading) return;
+  igState.value = { loading: true, message: '인스타그램 로그인 창 여는 중...', error: '', needsLogin: false };
+  try {
+    const res = await fetch('/api/modules/instagram-post/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({})
+    });
+    const data = await readJsonResponse(res, '인스타그램 로그인 창 열기');
+    if (!res.ok || !data.ok) {
+      igState.value = { loading: false, message: '', error: (data && data.error) || '로그인 창 열기 실패', needsLogin: true };
+      return;
+    }
+    igState.value = { loading: false, message: data.message || '로그인 완료 후 다시 업로드 준비를 눌러주세요.', error: '', needsLogin: false };
+  } catch (err) {
+    igState.value = { loading: false, message: '', error: (err && err.message) || '로그인 창 열기 오류', needsLogin: true };
+  }
 }
 
-function prepareInstagramPost() {
+async function prepareInstagramPost() {
   if (igState.value.loading || props.isBusy || resolvedPhotoPaths.value.length === 0) return;
-  emit('action', {
-    type: 'PREPARE_INSTAGRAM_POST',
-    payload: {
-      caption: (props.draft && props.draft.fullText) || '',
-      photoPaths: resolvedPhotoPaths.value
+  igState.value = { loading: true, message: '인스타그램 업로드 준비 중...', error: '', needsLogin: false };
+  try {
+    const res = await fetch('/api/modules/instagram-post/prepare', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        caption: (props.draft && props.draft.fullText) || '',
+        photoPaths: resolvedPhotoPaths.value
+      })
+    });
+    const data = await readJsonResponse(res, '인스타그램 업로드 준비');
+    if (!res.ok || !data.ok) {
+      igState.value = {
+        loading: false,
+        message: '',
+        error: (data && data.error) || '업로드 준비 실패',
+        needsLogin: Boolean(data && data.needsLogin)
+      };
+      return;
     }
-  });
+    igState.value = {
+      loading: false,
+      message: data.message || '사진 및 캡션 입력 완료 (Chrome에서 최종 공유를 눌러주세요)',
+      error: '',
+      needsLogin: false
+    };
+  } catch (err) {
+    igState.value = {
+      loading: false,
+      message: '',
+      error: (err && err.message) || '업로드 준비 중 오류 발생',
+      needsLogin: false
+    };
+  }
 }
 </script>
 

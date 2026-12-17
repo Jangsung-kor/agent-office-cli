@@ -1,0 +1,8 @@
+{
+  "id": "campaign-apply",
+  "name": "체험단 신청 도우미",
+  "description": "네이버 체험단 공고 분석·맞춤 신청 멘트 생성·로컬 Chrome 반자동 폼 채우기 및 마감 트래커",
+  "version": "1.0.0",
+  "skillName": "campaign-apply-pitch",
+  "enabledByDefault": true
+}

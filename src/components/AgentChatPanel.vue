@@ -465,8 +465,6 @@ import { renderMarkdown } from '@/utils/markdown';
 import { formatTokens, toLocalDateKey } from '@/utils/formatters';
 import { makeErrorKey, translateErrorByRules } from '@/utils/errorHints';
 import { readNumberStorage, writeStorage } from '@/utils/storage';
-import { parseBlogDraft } from '@/utils/blogDraftParser';
-import { parseInstagramDraft } from '@/utils/instagramDraftParser';
 import { getEnabledClientModules } from '@/modules/registry';
 import { parseDelegationBlocks, parseAgentAdditionBlocks, buildDetailsFromRole } from '../../shared/teamBuilder.mjs';
 
@@ -752,30 +750,6 @@ function onWorkflowAction(action) {
   }
 }
 
-const latestBlogDraft = computed(() => {
-  const list = chatMessages.value;
-  const photos = (props.panelData && props.panelData.workflowPhotos) || [];
-  for (let i = list.length - 1; i >= 0; i--) {
-    const msg = list[i];
-    if (!msg || msg.role === 'user' || msg.isError || !msg.content) continue;
-    const parsed = parseBlogDraft(msg.content, photos);
-    if (parsed) return parsed;
-  }
-  return null;
-});
-
-const latestInstagramDraft = computed(() => {
-  const list = chatMessages.value;
-  const photos = (props.panelData && props.panelData.workflowPhotos) || [];
-  for (let i = list.length - 1; i >= 0; i--) {
-    const msg = list[i];
-    if (!msg || msg.role === 'user' || msg.isError || !msg.content) continue;
-    const parsed = parseInstagramDraft(msg.content, photos);
-    if (parsed) return parsed;
-  }
-  return null;
-});
-
 const latestModuleDraft = computed(() => {
   const serverModules = (props.panelData && props.panelData.modules) || [];
   const enabledMods = getEnabledClientModules(serverModules).filter(m => typeof m.parseDraft === 'function');
@@ -805,11 +779,7 @@ const workflowFormData = computed(() => ({
   attachments: props.panelData.workflowPhotos || [],
   uploadingAttachments: Boolean(props.panelData.uploadingAttachments),
   isBusy: Boolean(props.panelData.isBusy),
-  latestBlogDraft: latestBlogDraft.value,
-  latestInstagramDraft: latestInstagramDraft.value,
-  latestModuleDraft: latestModuleDraft.value,
-  naverDraftState: props.panelData.naverDraftState || { loading: false, message: '', error: '', needsLogin: false },
-  instagramDraftState: props.panelData.instagramDraftState || { loading: false, message: '', error: '', needsLogin: false }
+  latestModuleDraft: latestModuleDraft.value
 }));
 
 const sessionTokenBarData = computed(() => ({

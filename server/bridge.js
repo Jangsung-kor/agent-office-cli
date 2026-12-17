@@ -24,7 +24,6 @@ const {
 } = require('./agentRegistry');
 const { handleAgentRoutes } = require('./routes/agentRoutes');
 const { handleUtilityRoutes } = require('./routes/utilityRoutes');
-const { handleIntegrationRoutes } = require('./routes/integrationRoutes');
 const { listModulesMeta, handleModuleRoutes } = require('./moduleLoader');
 const {
   getTasksFile,
@@ -698,9 +697,47 @@ function buildSnapshot(providerId = activeProviderId) {
   const taskDeskByConvId = new Map();
   for (const ag of Object.values(agentMap)) {
     if (ag && ag.isTaskDesk && ag.convId) {
-      taskDeskByConvId.set(ag.convId, { id: ag.id, title: ag.name || ag.id });
+      taskDeskByConvId.set(ag.convId, {
+        id: ag.id,
+        shelfName: ag.shelfName || '',
+        title: ag.name || ag.id
+      });
     }
   }
+
+  // 닫히거나 보관된 task_mx... 탭도 원래 연결된 서재(에이전트) 이름을 표시할 수 있도록 조회 맵 구성
+  const allSavedDesks = readTaskDesks(getTasksFile(PROJECT_ROOT, provider.id));
+  const savedDeskById = new Map();
+  const savedDeskByConvId = new Map();
+  for (let i = 0; i < allSavedDesks.length; i++) {
+    const td = allSavedDesks[i];
+    if (!td) continue;
+    if (td.id) savedDeskById.set(td.id, td);
+    if (td.convId && !savedDeskByConvId.has(td.convId)) savedDeskByConvId.set(td.convId, td);
+  }
+  const rosterNameById = new Map();
+  const rosterList = Array.isArray(workspaceRoster && workspaceRoster.agents) ? workspaceRoster.agents : [];
+  for (let i = 0; i < rosterList.length; i++) {
+    const r = rosterList[i];
+    if (r && r.id) rosterNameById.set(r.id, r.name || r.id);
+  }
+
+  const resolveSessionRoleLabel = (s, boundTaskDesk) => {
+    const ag = s.role && agentMap[s.role] ? agentMap[s.role] : null;
+    if (ag && (ag.shelfName || ag.name)) return ag.shelfName || ag.name;
+    if (boundTaskDesk && (boundTaskDesk.shelfName || boundTaskDesk.title)) {
+      return boundTaskDesk.shelfName || boundTaskDesk.title;
+    }
+    const saved = (s.role && savedDeskById.get(s.role)) || savedDeskByConvId.get(s.convId) || null;
+    if (saved) {
+      if (saved.shelfName) return saved.shelfName;
+      if (saved.shelfId && rosterNameById.has(saved.shelfId)) return rosterNameById.get(saved.shelfId);
+      if (saved.title && !String(saved.title).startsWith('task_')) return saved.title;
+    }
+    if (s.role && rosterNameById.has(s.role)) return rosterNameById.get(s.role);
+    if (s.role && !String(s.role).startsWith('task_')) return s.role;
+    return '';
+  };
 
   const sessionList = detectedSessions.slice(0, 80).map(s => {
     const meta = sessionMetaMap[s.convId] || {};
@@ -710,10 +747,12 @@ function buildSnapshot(providerId = activeProviderId) {
     const startedAtIso = s.startedAtIso || u.startedAtIso || s.lastActiveIso || null;
     const durationMs = Number(s.durationMs || u.durationMs || 0);
     const boundTaskDesk = taskDeskByConvId.get(s.convId) || null;
+    const roleLabel = resolveSessionRoleLabel(s, boundTaskDesk);
     return {
       convId: s.convId,
       origin: s.origin || provider.id,
       role: s.role,
+      roleLabel,
       taskDeskId: boundTaskDesk ? boundTaskDesk.id : null,
       taskDeskTitle: boundTaskDesk
         ? ((agentMap[boundTaskDesk.id] && agentMap[boundTaskDesk.id].name) || boundTaskDesk.title || '')
@@ -1682,15 +1721,6 @@ const server = http.createServer(async (req, res) => {
     syncAbortedExplicitState,
     broadcastSseEvent,
     broadcastSnapshot,
-    readRequestBody,
-    sendJson
-  })) {
-    return;
-  }
-
-  if (await handleIntegrationRoutes(req, res, urlPath, {
-    PROJECT_ROOT,
-    getWorkspaceRoster: () => workspaceRoster,
     readRequestBody,
     sendJson
   })) {
