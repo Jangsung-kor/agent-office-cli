@@ -139,17 +139,46 @@
                 규칙: {{ shortFileName(shelf.rulePath) }}
               </button>
               <button
-                v-if="shelf.hasHandover && shelf.handoverPath"
+                v-for="hf in getShelfHandoverFiles(shelf)"
+                :key="hf.path"
                 type="button"
                 class="file-pill is-handover"
-                :title="`인수인계서 미리보기: ${shelf.handoverPath}`"
-                @click="openFilePreview(shelf, shelf.handoverPath)"
+                :title="`인수인계서 미리보기: ${hf.path}`"
+                @click="openFilePreview(shelf, hf.path)"
               >
-                인수인계서: {{ shortFileName(shelf.handoverPath) }}
+                인수인계: {{ hf.name }}
               </button>
-              <span v-if="!shelf.hasRule && !shelf.hasHandover" class="no-file-text">
+              <span v-if="!shelf.hasRule && getShelfHandoverFiles(shelf).length === 0" class="no-file-text">
                 연결된 규칙·인수인계서 없음
               </span>
+            </div>
+
+            <!-- 트랙별 인수인계서 선택 또는 신규 트랙 생성 -->
+            <div class="shelf-track-row">
+              <select
+                :value="getSelectedTrack(shelf)"
+                class="track-select"
+                aria-label="인수인계서 트랙 선택"
+                @change="setSelectedTrack(shelf.id, $event.target.value)"
+              >
+                <option
+                  v-for="hf in getShelfHandoverFiles(shelf)"
+                  :key="hf.path"
+                  :value="hf.path"
+                >
+                  {{ hf.trackLabel }}
+                </option>
+                <option value="__NONE__">인수인계서 없이 시작</option>
+                <option value="__NEW__">+ 새 트랙 인수인계서 생성</option>
+              </select>
+              <input
+                v-if="getSelectedTrack(shelf) === '__NEW__'"
+                :value="newTrackNameByShelf[shelf.id] || ''"
+                type="text"
+                class="track-input"
+                placeholder="트랙명 (예: 상면, 전사, global)"
+                @input="newTrackNameByShelf[shelf.id] = $event.target.value"
+              />
             </div>
           </div>
 
@@ -370,11 +399,28 @@ const newProject = reactive({
 
 const isMultiProject = computed(() => props.rosterData.workspaceMode === 'multi-project');
 
-// 실제 파일/사용자 정의가 있는 서재 영역 우선 표시 (빈 기본 preset은 실제 영역이 있을 때 숨김)
+function normalizeWsKey(p) {
+  return String(p || '').trim().replace(/[\\/]+$/, '').replace(/\\/g, '/').toLowerCase();
+}
+
+function isShelfWithinWorkspace(shelf, targetWs) {
+  const baseKey = normalizeWsKey(targetWs);
+  if (!baseKey) return true;
+  const shelfKey = normalizeWsKey(shelf && shelf.workspacePath);
+  if (!shelfKey) return true;
+  return shelfKey === baseKey || shelfKey.startsWith(`${baseKey}/`);
+}
+
+// 현재 워크스페이스 범위 내 실제 파일/사용자 정의가 있는 서재 영역만 표시 (타 경로·전역 CLI 차단)
 const visibleShelves = computed(() => {
   const all = Array.isArray(props.rosterData.allAgents) ? props.rosterData.allAgents : [];
-  const realOnes = all.filter(a => a && (a.source !== 'preset' || a.hasRule || a.hasHandover));
-  return realOnes;
+  const targetWs = props.rosterData && props.rosterData.targetWorkspace;
+  return all.filter(a => (
+    a &&
+    a.source !== 'cli' &&
+    isShelfWithinWorkspace(a, targetWs) &&
+    (a.source !== 'preset' || a.hasRule || a.hasHandover)
+  ));
 });
 
 watch(
@@ -422,10 +468,60 @@ function openFilePreview(shelf, relPath) {
   emitAction('OPEN_FILE_PREVIEW', { path: fullPath });
 }
 
+const selectedTrackByShelf = reactive({});
+const newTrackNameByShelf = reactive({});
+
+function getShelfHandoverFiles(shelf) {
+  if (!shelf) return [];
+  if (Array.isArray(shelf.handoverFiles) && shelf.handoverFiles.length > 0) {
+    return shelf.handoverFiles;
+  }
+  if (shelf.hasHandover && shelf.handoverPath) {
+    return [{
+      path: shelf.handoverPath,
+      name: shortFileName(shelf.handoverPath),
+      trackLabel: shortFileName(shelf.handoverPath),
+      isDefault: true
+    }];
+  }
+  return [];
+}
+
+function getSelectedTrack(shelf) {
+  if (!shelf) return '__NONE__';
+  if (selectedTrackByShelf[shelf.id] !== undefined) {
+    return selectedTrackByShelf[shelf.id];
+  }
+  const files = getShelfHandoverFiles(shelf);
+  return files.length > 0 ? files[0].path : '__NONE__';
+}
+
+function setSelectedTrack(shelfId, val) {
+  selectedTrackByShelf[shelfId] = val;
+}
+
 function placeOnDesk(shelfId, createNewDesk) {
+  const shelf = visibleShelves.value.find(s => s && s.id === shelfId);
+  const chosen = getSelectedTrack(shelf);
+  if (chosen === '__NEW__') {
+    const trackName = String(newTrackNameByShelf[shelfId] || '').trim();
+    if (!trackName) {
+      window.alert('새 트랙 이름을 입력해 주세요 (예: 상면, 전사, global).');
+      return;
+    }
+    emitAction('BIND_SHELF_TO_DESK', {
+      shelfId,
+      createNewDesk,
+      newTrackName: trackName
+    });
+    newTrackNameByShelf[shelfId] = '';
+    selectedTrackByShelf[shelfId] = undefined;
+    return;
+  }
   emitAction('BIND_SHELF_TO_DESK', {
     shelfId,
-    createNewDesk
+    createNewDesk,
+    handoverPath: chosen === '__NONE__' ? '' : chosen
   });
 }
 
@@ -706,6 +802,38 @@ function submitProjectLink() {
   align-items: center;
   gap: 6px;
   flex-wrap: wrap;
+}
+
+.shelf-track-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 4px;
+  flex-wrap: wrap;
+}
+
+.track-select,
+.track-input {
+  height: 24px;
+  padding: 0 7px;
+  background-color: $bg-input;
+  border: 1px solid $border-strong;
+  border-radius: 3px;
+  color: $text-primary;
+  font-size: 11px;
+}
+
+.track-select {
+  max-width: 210px;
+}
+
+.track-input {
+  width: 170px;
+
+  &:focus {
+    outline: none;
+    border-color: $state-working;
+  }
 }
 
 .file-pill {

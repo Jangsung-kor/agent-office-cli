@@ -335,10 +335,27 @@ export function getHealthMeta(fileSizeMB, hasSession) {
  * @param {Set<String>} assignedConvIds
  * @return {Array<Object>}
  */
-export function resolveDynamicWorkers(sessions, assignedConvIds) {
+function normalizeWsKey(rawPath) {
+  return String(rawPath || '').trim().replace(/[\\/]+$/, '').replace(/\\/g, '/').toLowerCase();
+}
+
+function isSessionInTargetWorkspace(sessionWs, targetWs) {
+  const baseKey = normalizeWsKey(targetWs);
+  if (!baseKey) return true;
+  const sKey = normalizeWsKey(sessionWs);
+  if (!sKey) return false;
+  return sKey === baseKey || sKey.startsWith(`${baseKey}/`);
+}
+
+export function resolveDynamicWorkers(sessions, assignedConvIds, targetWorkspace = '') {
   if (!Array.isArray(sessions) || sessions.length === 0) return [];
   const unassignedActive = sessions.filter(
-    s => !s.archived && !s.role && !assignedConvIds.has(s.convId) && (s.state === 'WORKING' || s.ageSec <= 600)
+    s =>
+      !s.archived &&
+      !s.role &&
+      !assignedConvIds.has(s.convId) &&
+      (s.state === 'WORKING' || s.ageSec <= 600) &&
+      isSessionInTargetWorkspace(s.workspacePath, targetWorkspace)
   );
   return unassignedActive.slice(0, EXTRA_WORKER_SLOTS.length).map((s, idx) => {
     const slot = EXTRA_WORKER_SLOTS[idx];

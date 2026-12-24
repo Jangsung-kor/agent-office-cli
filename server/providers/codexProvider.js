@@ -1378,7 +1378,7 @@ function stopCodexJob(agentId, runningJobs, finishedJobs, onStreamEvent, opts = 
  * @param {Object} params
  * @return {Object}
  */
-function generateHandoverDocument({ agentId, ruleAgentId, convId, targetWorkspace, rulesDir, domainPath, fallbackBaseDir }) {
+function generateHandoverDocument({ agentId, ruleAgentId, convId, targetWorkspace, rulesDir, domainPath, handoverPath, fallbackBaseDir }) {
   const filePath = findCodexSessionPath(convId);
   if (!filePath) {
     throw new Error('Codex 세션 로그 파일을 찾을 수 없습니다: ' + convId);
@@ -1446,6 +1446,7 @@ function generateHandoverDocument({ agentId, ruleAgentId, convId, targetWorkspac
     targetWorkspace,
     rulesDir,
     domainPath,
+    handoverPath,
     fallbackBaseDir
   });
 }

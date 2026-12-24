@@ -1,7 +1,7 @@
 # agent-office-cli 작업 인수인계서 (HANDOVER)
 
-- **최종 갱신일**: 2026-12-17
-- **최신 반영**: 기존 워크플로우(`naver-blog`, `instagram-post`) 독립 모듈 이관 · 네이버 체험단 반자동 신청 도우미(`campaign-apply`) 구현 · 토큰 팝업 에이전트 표시명(`roleLabel`) 수정
+- **최종 갱신일**: 2026-12-24
+- **최신 반영**: 프로젝트 단위 에이전트·복수 `HANDOVER_*.md` 트랙 · 에이전트별 세션 그룹핑 · 다중 독립 웹 창(`3110~3119`) 및 경로 격리 · 대화창 청크 로딩 · 모달 외부 클릭 닫힘 방지
 - **프로젝트**: `agent-office-cli` (Vue 3 + Vite 4 + Node.js HTTP/SSE Bridge)
 - **관련 문서**: [AGENTS.md](./AGENTS.md) · [SPEC.md](./SPEC.md) · [GUIDE.md](./GUIDE.md) · [docs/roadmap/README.md](./docs/roadmap/README.md)
 
@@ -16,11 +16,25 @@
 3. **Codex 토큰 일자별(`byDate`) 증분 합산 원칙**
    - Codex `token_count` 이벤트의 `total_token_usage`는 세션 누적값이므로, 일자별 버킷(`byDate`) 집계 시 반드시 직전 이벤트 대비 증가분(delta)만 누적해 중복 합산을 방지합니다([server/providers/codexProvider.js](./server/providers/codexProvider.js)).
 4. **로컬 런타임 산출물 Git 제외**
-   - `office_config.json`, `office_state*.json`, `office_mapping*.json`, `office_sessions_meta*.json`, `office_tasks*.json`, `office_campaigns*.json`, `HANDOVER.draft.md`, `handovers/`, `.agent-office-uploads/`, `.agent-office-naver-profile/`, `.agent-office-instagram-profile/`, `.agent-office-campaign-profile/`는 로컬 전용 산출물로 [.gitignore](./.gitignore)에서 제외합니다.
+   - `office_config.json`, `office_state*.json`, `office_mapping*.json`, `office_sessions_meta*.json`, `office_tasks*.json`, `office_campaigns*.json`, `.office-profiles/`, `HANDOVER.draft.md`, `handovers/`, `.agent-office-uploads/`, `.agent-office-naver-profile/`, `.agent-office-instagram-profile/`, `.agent-office-campaign-profile/`는 로컬 전용 산출물로 [.gitignore](./.gitignore)에서 제외합니다.
 
 ---
 
 ## 2. 최근 구현 및 해결 이력
+
+### 2026-12-23 ~ 2026-12-24: 다중 트랙 인수인계 · 다중 독립 웹 창(`3110~3119`) · 경로 격리 · 청크 로딩
+- **모달 배경 클릭 닫힘 방지**:
+  - [BaseModal.vue](./src/components/BaseModal.vue): `.modal-backdrop`의 `@click.self="onClose"` 제거해 `닫기` 버튼으로만 종료.
+- **에이전트 1개 아래 복수 `HANDOVER_*.md` 트랙 & 에이전트별 세션 그룹핑**:
+  - 미사용 벤처 컨셉 레거시(`Master` 위임·증원 카드, `HIRE_AND_DISPATCH_AGENT`, `teamPresets`, `server/teamPresets.js`, `shared/teamBuilder.mjs`) 정리.
+  - [server/agentRegistry.js](./server/agentRegistry.js), [server/routes/taskDeskRoutes.js](./server/routes/taskDeskRoutes.js), [server/transcript.js](./server/transcript.js), [server/providers/codexProvider.js](./server/providers/codexProvider.js), [TeamRosterModal.vue](./src/components/TeamRosterModal.vue), [HandoverModal.vue](./src/components/HandoverModal.vue): 기존 `HANDOVER.md` 하위 호환 유지, `HANDOVER_*.md` 다중 트랙 스캔·선택·신규 생성 및 트랙별 `*.draft.md` 안전 반납.
+  - [src/App.vue](./src/App.vue), [SessionManagerModal.vue](./src/components/SessionManagerModal.vue): 상단 세션 탭 에이전트별 인접 정렬·배지 표시, `에이전트별 보기` / `시간순 보기` 전환 및 접기/펼치기(`미분류 / 기타` 포함).
+- **독립 웹 창 다중 실행 & 타 경로 세션/서재 혼입 차단**:
+  - [server/bridge.js](./server/bridge.js), [server/routes/taskDeskRoutes.js](./server/routes/taskDeskRoutes.js), [scripts/launch-office.cmd](./scripts/launch-office.cmd), [OfficeHudHeader.vue](./src/components/OfficeHudHeader.vue), [officeStore.js](./src/stores/officeStore.js): `3110~3119` 빈 포트 자동 할당(앞 슬롯 재사용) 및 `.office-profiles/<프로필>/` 런타임 상태 격리.
+  - [server/agentRegistry.js](./server/agentRegistry.js), [TeamRosterModal.vue](./src/components/TeamRosterModal.vue): `isPathWithinWorkspace` 검증으로 전역 CLI 및 타 경로 서재 차단.
+  - [src/constants/officeLayout.js](./src/constants/officeLayout.js), [officeStore.js](./src/stores/officeStore.js), [src/App.vue](./src/App.vue): `resolveDynamicWorkers`에 `targetWorkspace` 일치 필터 적용해 타 포트 작업 세션(`CLI-xxxx`) 혼입 차단 및 임시 워커 탭 `×` 숨김.
+- **대화창 청크 분할 로딩**:
+  - [AgentChatPanel.vue](./src/components/AgentChatPanel.vue): 초기 최근 12개 렌더링, `이전 대화 12개 더 보기`/`전체 보기` 및 `scrollHeight` 보정 스크롤 위치 유지.
 
 ### 2026-12-17: 기존 워크플로우 모듈화 이관 · `campaign-apply` 모듈 · 토큰 팝업 에이전트 표시명 수정
 - **기존 네이버 블로그·인스타그램 워크플로우 독립 모듈 이관**:

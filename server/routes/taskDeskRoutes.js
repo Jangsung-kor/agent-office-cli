@@ -1,4 +1,5 @@
 const fs = require('fs');
+const path = require('path');
 const { isValidConvId, readJsonSafe } = require('../transcript');
 const {
   getTasksFile,
@@ -22,6 +23,7 @@ const {
 async function handleTaskDeskRoutes(req, res, urlPath, ctx) {
   const {
     PROJECT_ROOT,
+    DATA_DIR,
     getActiveProvider,
     getRuntime,
     getTargetWorkspace,
@@ -35,12 +37,14 @@ async function handleTaskDeskRoutes(req, res, urlPath, ctx) {
     sendJson
   } = ctx;
 
+  const STATE_DIR = DATA_DIR || PROJECT_ROOT;
+
   // 1. 새 동적 업무 책상 추가
   if (req.method === 'POST' && urlPath === '/api/tasks/create') {
     try {
       const body = await readRequestBody(req);
       const provider = getActiveProvider();
-      const tasksFile = getTasksFile(PROJECT_ROOT, provider.id);
+      const tasksFile = getTasksFile(STATE_DIR, provider.id);
       const desk = createTaskDesk(tasksFile, {
         title: typeof body.title === 'string' ? body.title : '',
         workspacePath: getTargetWorkspace(),
@@ -67,7 +71,7 @@ async function handleTaskDeskRoutes(req, res, urlPath, ctx) {
 
       const provider = getActiveProvider();
       const runtime = getRuntime(provider.id);
-      const tasksFile = getTasksFile(PROJECT_ROOT, provider.id);
+      const tasksFile = getTasksFile(STATE_DIR, provider.id);
       const existing = readTaskDesks(tasksFile).find(d => d.id === deskId);
       if (!existing) {
         throw new Error('대상 업무 책상을 찾을 수 없습니다.');
@@ -156,16 +160,83 @@ async function handleTaskDeskRoutes(req, res, urlPath, ctx) {
 
       const provider = getActiveProvider();
       const runtime = getRuntime(provider.id);
-      const tasksFile = getTasksFile(PROJECT_ROOT, provider.id);
+      const tasksFile = getTasksFile(STATE_DIR, provider.id);
+
+      // 트랙별 인수인계서 선택 또는 신규 HANDOVER_<트랙>.md 자동 생성 지원
+      const baseWs = path.resolve(shelf.workspacePath || getTargetWorkspace());
+      const rootWs = path.resolve(getTargetWorkspace());
+      let resolvedHandoverPath = body.handoverPath !== undefined
+        ? String(body.handoverPath || '').trim()
+        : (shelf.handoverPath || '');
+      let trackSuffix = '';
+
+      const rawNewTrack = typeof body.newTrackName === 'string' ? body.newTrackName.trim() : '';
+      if (rawNewTrack) {
+        const cleanSlug = rawNewTrack
+          .replace(/[\\/:*?"<>|]/g, '')
+          .replace(/\s+/g, '_')
+          .slice(0, 40);
+        if (!cleanSlug) {
+          throw new Error('유효한 트랙 이름을 입력해 주세요.');
+        }
+        let targetDir = baseWs;
+        if (shelf.rulePath && !shelf.rulePath.includes('..')) {
+          const absRule = path.isAbsolute(shelf.rulePath)
+            ? shelf.rulePath
+            : path.resolve(rootWs, shelf.rulePath);
+          if (fs.existsSync(absRule)) {
+            targetDir = path.dirname(absRule);
+          }
+        }
+        fs.mkdirSync(targetDir, { recursive: true });
+        const newFileName = `HANDOVER_${cleanSlug}.md`;
+        const newAbsPath = path.join(targetDir, newFileName);
+        if (!fs.existsSync(newAbsPath)) {
+          const initDoc = [
+            `# ${shelf.name || shelf.id} — ${rawNewTrack} 인수인계서`,
+            '',
+            `- 소속 에이전트(서재): ${shelf.name || shelf.id}`,
+            `- 하위 업무 트랙: ${rawNewTrack}`,
+            `- 생성일: ${new Date().toISOString().slice(0, 10)}`,
+            '',
+            '## 1. 목표 및 범위',
+            '- (이 하위 업무 트랙에서 진행하는 핵심 과업을 기록하세요)',
+            '',
+            '## 2. 진행 이력 및 결정 사항',
+            '-',
+            '',
+            '## 3. 다음 작업 (Next Steps)',
+            '-',
+            ''
+          ].join('\n');
+          fs.writeFileSync(newAbsPath, initDoc, 'utf8');
+        }
+        const relFromRoot = path.relative(rootWs, newAbsPath).replace(/\\/g, '/');
+        resolvedHandoverPath = (!relFromRoot.startsWith('..') && !path.isAbsolute(relFromRoot))
+          ? relFromRoot
+          : newAbsPath;
+        trackSuffix = rawNewTrack;
+      } else if (resolvedHandoverPath) {
+        const tm = path.basename(resolvedHandoverPath).match(/^HANDOVER_(.+)\.md$/i);
+        if (tm && tm[1]) trackSuffix = tm[1];
+      }
+
+      const effectiveShelf = {
+        ...shelf,
+        handoverPath: resolvedHandoverPath
+      };
+      const defaultDeskTitle = trackSuffix
+        ? `${shelf.name || shelf.id} · ${trackSuffix}`
+        : (shelf.name || shelf.id);
       let desk = null;
 
       if (createNewDesk) {
         desk = createTaskDesk(tasksFile, {
-          title: shelf.name || shelf.id,
+          title: defaultDeskTitle,
           workspacePath: shelf.workspacePath || getTargetWorkspace(),
           rootWorkspacePath: getTargetWorkspace(),
           defaultTab: body.defaultTab || 'chat',
-          shelf
+          shelf: effectiveShelf
         });
       } else {
         // 선택된 책상 ID가 워크스페이스 전환 등으로 어긋난 경우 현재 경로의 첫 활성 책상으로 보정
@@ -187,7 +258,7 @@ async function handleTaskDeskRoutes(req, res, urlPath, ctx) {
           fs.writeFileSync(mappingFile, JSON.stringify(mapping, null, 2), 'utf8');
         }
         runtime.finishedJobs.delete(effectiveDeskId);
-        desk = bindTaskDeskShelf(tasksFile, effectiveDeskId, shelf);
+        desk = bindTaskDeskShelf(tasksFile, effectiveDeskId, effectiveShelf);
       }
 
       broadcastSnapshot();
@@ -207,7 +278,7 @@ async function handleTaskDeskRoutes(req, res, urlPath, ctx) {
         throw new Error('대상 책상 ID가 필요합니다.');
       }
       const provider = getActiveProvider();
-      const tasksFile = getTasksFile(PROJECT_ROOT, provider.id);
+      const tasksFile = getTasksFile(STATE_DIR, provider.id);
       const desk = updateTaskDeskAutoInject(tasksFile, deskId, body.enabled !== false);
       broadcastSnapshot();
       sendJson(res, 200, { ok: true, providerId: provider.id, desk });
@@ -228,7 +299,7 @@ async function handleTaskDeskRoutes(req, res, urlPath, ctx) {
         ? String(body.title !== undefined ? body.title : body.name)
         : '';
       const provider = getActiveProvider();
-      const tasksFile = getTasksFile(PROJECT_ROOT, provider.id);
+      const tasksFile = getTasksFile(STATE_DIR, provider.id);
       const desk = renameTaskDesk(tasksFile, deskId, title);
       broadcastSnapshot();
       sendJson(res, 200, { ok: true, providerId: provider.id, desk });
@@ -243,7 +314,7 @@ async function handleTaskDeskRoutes(req, res, urlPath, ctx) {
     try {
       const body = await readRequestBody(req);
       const provider = getActiveProvider();
-      const tasksFile = getTasksFile(PROJECT_ROOT, provider.id);
+      const tasksFile = getTasksFile(STATE_DIR, provider.id);
       const desk = createPhysicalDesk(tasksFile, {
         name: typeof (body.name !== undefined ? body.name : body.title) === 'string'
           ? String(body.name !== undefined ? body.name : body.title)
@@ -269,7 +340,7 @@ async function handleTaskDeskRoutes(req, res, urlPath, ctx) {
         ? String(body.name !== undefined ? body.name : body.title)
         : '';
       const provider = getActiveProvider();
-      const tasksFile = getTasksFile(PROJECT_ROOT, provider.id);
+      const tasksFile = getTasksFile(STATE_DIR, provider.id);
       const desk = renamePhysicalDesk(tasksFile, deskId, name);
       broadcastSnapshot();
       sendJson(res, 200, { ok: true, providerId: provider.id, desk });
@@ -287,7 +358,7 @@ async function handleTaskDeskRoutes(req, res, urlPath, ctx) {
         ? String(body.deskId || body.id).trim()
         : '';
       const provider = getActiveProvider();
-      const tasksFile = getTasksFile(PROJECT_ROOT, provider.id);
+      const tasksFile = getTasksFile(STATE_DIR, provider.id);
       const desk = removePhysicalDesk(tasksFile, deskId, getTargetWorkspace());
       broadcastSnapshot();
       sendJson(res, 200, { ok: true, providerId: provider.id, desk });

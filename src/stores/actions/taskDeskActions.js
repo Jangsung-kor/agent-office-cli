@@ -107,6 +107,9 @@ export async function handleTaskDeskAction(type, payload, ctx) {
         }
         if (activeSessionMessages) activeSessionMessages.value = [];
         if (activeSessionUsage) activeSessionUsage.value = null;
+        if (payload && payload.newTrackName) {
+          dispatchAction({ type: 'FETCH_AGENTS', payload: { refresh: true } });
+        }
         await dispatchAction({ type: 'SELECT_AGENT', payload: { agentId: desk.id } });
       } catch (err) {
         lastError.value = (err && err.message) || '새 세션 탭 추가 중 오류 발생';
@@ -228,7 +231,9 @@ export async function handleTaskDeskAction(type, payload, ctx) {
           body: JSON.stringify({
             deskId: targetDeskId,
             shelfId,
-            createNewDesk
+            createNewDesk,
+            ...(payload && payload.handoverPath !== undefined ? { handoverPath: payload.handoverPath } : {}),
+            ...(payload && payload.newTrackName ? { newTrackName: payload.newTrackName } : {})
           })
         });
         const data = await readJsonResponse(res, '서재 영역 배치');
@@ -270,6 +275,9 @@ export async function handleTaskDeskAction(type, payload, ctx) {
         }
         if (activeSessionMessages) activeSessionMessages.value = [];
         if (activeSessionUsage) activeSessionUsage.value = null;
+        if (payload && payload.newTrackName) {
+          dispatchAction({ type: 'FETCH_AGENTS', payload: { refresh: true } });
+        }
         await dispatchAction({ type: 'SELECT_AGENT', payload: { agentId: desk.id } });
         await dispatchAction({ type: 'CLOSE_MODAL' });
       } catch (err) {

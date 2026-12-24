@@ -56,6 +56,14 @@
             </label>
             <button
               type="button"
+              :class="['btn', 'btn-xs', { 'btn-filter-active': groupByAgent }]"
+              title="에이전트(프로젝트)별로 세션을 묶어 보거나 시간순으로 나열합니다"
+              @click="groupByAgent = !groupByAgent"
+            >
+              {{ groupByAgent ? '에이전트별 보기' : '시간순 보기' }}
+            </button>
+            <button
+              type="button"
               :class="['btn', 'btn-xs', { 'btn-filter-active': showDetailFilters || activeDetailCount > 0 }]"
               @click="showDetailFilters = !showDetailFilters"
             >
@@ -182,8 +190,20 @@
         <!-- 좌/우 분할 패널: 좌측 세션 목록 + 우측 매핑 없는 대화 미리보기 -->
         <div class="session-split">
           <div class="session-list">
+            <template v-for="grp in displayedSessionGroups" :key="grp.key">
+              <button
+                v-if="groupByAgent"
+                type="button"
+                class="session-group-header"
+                @click="toggleGroupCollapse(grp.key)"
+              >
+                <span class="group-caret mono">{{ collapsedGroups.has(grp.key) ? '▸' : '▾' }}</span>
+                <span class="group-title">{{ grp.label }}</span>
+                <span class="group-count mono">{{ grp.items.length }}</span>
+              </button>
+              <template v-if="!groupByAgent || !collapsedGroups.has(grp.key)">
             <div
-              v-for="s in filteredSessions"
+              v-for="s in grp.items"
               :key="s.convId"
               :class="[
                 'session-row',
@@ -293,6 +313,8 @@
           <div v-if="filteredSessions.length === 0" class="empty-box">
             조건에 해당하는 세션이 없습니다.
           </div>
+              </template>
+            </template>
           </div>
 
           <!-- 우측: 매핑 없이 세션 대화 내용 바로 확인 패널 -->
@@ -492,10 +514,48 @@ const filteredSessions = computed(() => {
       s.alias,
       s.titlePreview,
       s.workspacePath,
-      s.role
+      s.role,
+      s.roleLabel
     ].filter(Boolean).join(' ').toLowerCase();
     return hay.includes(q);
   });
+});
+
+const groupByAgent = ref(true);
+const collapsedGroups = reactive(new Set());
+
+function toggleGroupCollapse(groupKey) {
+  if (collapsedGroups.has(groupKey)) {
+    collapsedGroups.delete(groupKey);
+  } else {
+    collapsedGroups.add(groupKey);
+  }
+}
+
+const displayedSessionGroups = computed(() => {
+  const list = filteredSessions.value;
+  if (!groupByAgent.value) {
+    return [{ key: '__all__', label: '전체', items: list }];
+  }
+  const map = new Map();
+  for (let i = 0; i < list.length; i++) {
+    const s = list[i];
+    const label = (s && s.roleLabel)
+      ? s.roleLabel
+      : (s && s.role && !String(s.role).startsWith('task_') ? s.role : '미분류 / 기타');
+    const key = label === '미분류 / 기타' ? '__unassigned__' : `agent:${label}`;
+    if (!map.has(key)) {
+      map.set(key, { key, label, items: [] });
+    }
+    map.get(key).items.push(s);
+  }
+  const groups = Array.from(map.values());
+  groups.sort((a, b) => {
+    if (a.key === '__unassigned__') return 1;
+    if (b.key === '__unassigned__') return -1;
+    return a.label.localeCompare(b.label);
+  });
+  return groups;
 });
 
 const selectedSet = computed(() => new Set(selectedIds.value));
@@ -790,6 +850,44 @@ function closeModal() {
   padding: 5px 8px;
   font-size: 11.5px;
   outline: none;
+}
+
+.session-group-header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 5px 9px;
+  background-color: $bg-elevated;
+  border: 1px solid $border-subtle;
+  border-radius: 4px;
+  color: $text-primary;
+  font-size: 11.5px;
+  font-weight: 700;
+  text-align: left;
+  cursor: pointer;
+
+  &:hover {
+    background-color: $bg-hover;
+  }
+}
+
+.group-caret {
+  color: $text-muted;
+  font-size: 10px;
+}
+
+.group-title {
+  color: $term-blue;
+}
+
+.group-count {
+  margin-left: auto;
+  padding: 0 5px;
+  border-radius: 3px;
+  background-color: $bg-input;
+  color: $text-secondary;
+  font-size: 10.5px;
 }
 
 .session-preview-pane {

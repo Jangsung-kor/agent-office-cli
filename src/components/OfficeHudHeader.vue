@@ -1,6 +1,13 @@
 <template>
   <header class="hud-header">
     <div class="workspace-bar">
+      <span
+        v-if="hudInfo.instanceProfile && hudInfo.instanceProfile.isIsolated"
+        class="instance-badge mono"
+        :title="`독립 인스턴스 포트 ${hudInfo.instanceProfile.port}`"
+      >
+        {{ hudInfo.instanceProfile.name || '독립' }} :{{ hudInfo.instanceProfile.port }}
+      </span>
       <span class="workspace-prefix">WORKSPACE</span>
       <input
         v-model="workspaceDraft"
@@ -201,6 +208,17 @@ function submitWorkspace() {
     background-color: $bg-hover;
     border-color: $state-working;
   }
+}
+
+.instance-badge {
+  padding: 2px 6px;
+  border-radius: 3px;
+  background-color: $navy-accent;
+  border: 1px solid $navy-border;
+  color: $term-blue;
+  font-size: 10px;
+  font-weight: 700;
+  flex-shrink: 0;
 }
 
 .provider-tag {

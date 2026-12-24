@@ -72,10 +72,12 @@ const isTaskDesk = computed(() => Boolean(agent.value && agent.value.isTaskDesk)
 const hasConvId = computed(() => Boolean(agent.value && agent.value.convId));
 const shelfReturnHint = computed(() => {
   const shelfName = agent.value && (agent.value.shelfName || agent.value.shelfId);
+  const rawHp = (agent.value && agent.value.handoverPath) || '';
+  const targetFile = rawHp ? String(rawHp).replace(/\\/g, '/').split('/').pop() : 'HANDOVER.md';
   if (shelfName) {
-    return `서재 '${shelfName}' 영역에 HANDOVER.md 반납`;
+    return `서재 '${shelfName}' 영역의 ${targetFile}로 반납`;
   }
-  return '현재 대화를 HANDOVER.md로 요약 저장';
+  return `현재 대화를 ${targetFile}로 요약 저장`;
 });
 
 const modalTitle = computed(() => {

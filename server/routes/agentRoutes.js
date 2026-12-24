@@ -6,7 +6,6 @@ const {
   exportTeamConfig,
   applyTeamBatch
 } = require('../agentRegistry');
-const { listTeamPresets } = require('../teamPresets');
 
 /**
  * 에이전트 로스터·프리셋·모델 조회 REST 라우트 처리
@@ -101,13 +100,13 @@ async function handleAgentRoutes(req, res, urlPath, parsedUrl, ctx) {
     return true;
   }
 
-  // 4-5. 범용 팀 프리셋 목록 및 현재 팀 구성(Export) 조회
+  // 4-5. 현재 팀 구성(Export) 조회
   if (req.method === 'GET' && urlPath === '/api/agents/presets') {
     try {
       const ws = getTargetWorkspace();
       sendJson(res, 200, {
         ok: true,
-        presets: listTeamPresets(),
+        presets: [],
         currentTeam: exportTeamConfig(CONFIG_FILE, ws, getRosterOpts())
       });
     } catch (e) {

@@ -1,5 +1,5 @@
 <template>
-  <div v-if="visible" class="modal-backdrop" @click.self="onClose">
+  <div v-if="visible" class="modal-backdrop">
     <div class="modal-dialog" :style="dialogStyle">
       <header class="modal-header">
         <div class="modal-header-main">

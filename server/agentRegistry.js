@@ -698,6 +698,21 @@ function writeWorkspaceProfile(configFile, targetWorkspace, patch) {
  * @param {Object} opts
  * @return {Object}
  */
+/**
+ * 후보 경로가 기준 워크스페이스와 동일하거나 그 하위 경로인지 판별
+ * @author Jangsung
+ * @param {String} candidatePath
+ * @param {String} baseWorkspace
+ * @return {Boolean}
+ */
+function isPathWithinWorkspace(candidatePath, baseWorkspace) {
+  if (!candidatePath || !baseWorkspace) return false;
+  const cand = path.resolve(candidatePath);
+  const base = path.resolve(baseWorkspace);
+  const rel = path.relative(base, cand);
+  return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
+}
+
 function resolveWorkspaceAgentsSync(configFile, targetWorkspace, opts = {}) {
   const resolvedWs = path.resolve(targetWorkspace);
   const wsKey = normalizeWorkspaceKey(resolvedWs);
@@ -742,18 +757,26 @@ function resolveWorkspaceAgentsSync(configFile, targetWorkspace, opts = {}) {
     });
   }
   for (const item of cliList) {
+    // 전역 CLI 에이전트는 현재 워크스페이스 범위 내 항목이 아니면 서재에 자동 병합하지 않음
+    if (item && item.workspacePath && !isPathWithinWorkspace(item.workspacePath, resolvedWs)) {
+      continue;
+    }
+    if (!item || !item.workspacePath) {
+      continue;
+    }
     if (!mergedMap.has(item.id)) {
       mergedMap.set(item.id, {
         ...item,
         quickPrompts: Array.isArray(item.quickPrompts) ? item.quickPrompts : [],
-        workspacePath: item.workspacePath || resolvedWs,
-        workspaceKey: item.workspaceKey || wsKey
+        workspacePath: path.resolve(item.workspacePath),
+        workspaceKey: normalizeWorkspaceKey(item.workspacePath)
       });
     }
   }
   for (const item of profile.customAgents) {
     if (item && isValidAgentId(item.id) && !mergedMap.has(item.id)) {
       const customWs = item.workspacePath ? path.resolve(item.workspacePath) : resolvedWs;
+      if (!isPathWithinWorkspace(customWs, resolvedWs)) continue;
       mergedMap.set(item.id, {
         id: item.id,
         name: item.name || item.id,
@@ -818,49 +841,88 @@ function enrichShelfFiles(agent, resolvedWs, fallbackRulesDir) {
     }
   }
 
-  const handoverCandidates = [];
+  const handoverDirs = [];
   if (absRuleFile) {
-    const ruleParent = path.dirname(absRuleFile);
-    handoverCandidates.push(path.join(ruleParent, 'HANDOVER.md'));
-    handoverCandidates.push(path.join(ruleParent, 'HANDOVER.draft.md'));
+    handoverDirs.push(path.dirname(absRuleFile));
   }
   const safeId = isValidAgentId(agent.id) ? agent.id : '';
   const safeRulesDir = sanitizeRulesDir(agent.rulesDir || fallbackRulesDir);
   if (safeId) {
-    handoverCandidates.push(path.join(baseWs, safeRulesDir, safeId, 'HANDOVER.md'));
-    handoverCandidates.push(path.join(baseWs, safeRulesDir, safeId, 'HANDOVER.draft.md'));
-    handoverCandidates.push(path.join(baseWs, 'handovers', safeId, 'HANDOVER.md'));
-    handoverCandidates.push(path.join(baseWs, 'handovers', safeId, 'HANDOVER.draft.md'));
+    handoverDirs.push(path.join(baseWs, safeRulesDir, safeId));
+    handoverDirs.push(path.join(baseWs, 'handovers', safeId));
   }
   const isRootLevelRule = Boolean(
     absRuleFile && normalizeWorkspaceKey(path.dirname(absRuleFile)) === normalizeWorkspaceKey(baseWs)
   );
   if (isRootLevelRule) {
-    handoverCandidates.push(path.join(baseWs, 'HANDOVER.md'));
-    handoverCandidates.push(path.join(baseWs, 'HANDOVER.draft.md'));
+    handoverDirs.push(baseWs);
   }
 
-  let handoverPath = '';
-  const seen = new Set();
-  for (let i = 0; i < handoverCandidates.length; i++) {
-    const cand = path.resolve(handoverCandidates[i]);
-    const key = normalizeWorkspaceKey(cand);
-    if (seen.has(key)) continue;
-    seen.add(key);
+  // 기존 단일 HANDOVER.md와 하위 트랙별 HANDOVER_*.md를 모두 스캔 (레거시 100% 하위 호환)
+  const handoverFiles = [];
+  const seenFiles = new Set();
+  const seenDirs = new Set();
+
+  const registerHandoverFile = (absFile) => {
+    const resolvedFile = path.resolve(absFile);
+    const key = normalizeWorkspaceKey(resolvedFile);
+    if (seenFiles.has(key)) return;
     try {
-      if (fs.existsSync(cand) && fs.statSync(cand).isFile()) {
-        handoverPath = toRelPosix(cand);
-        break;
+      if (!fs.existsSync(resolvedFile) || !fs.statSync(resolvedFile).isFile()) return;
+    } catch (_) {
+      return;
+    }
+    seenFiles.add(key);
+    const baseName = path.basename(resolvedFile);
+    const isDefault = /^HANDOVER\.md$/i.test(baseName);
+    const trackMatch = baseName.match(/^HANDOVER_(.+)\.md$/i);
+    const trackLabel = isDefault
+      ? '기본 (HANDOVER.md)'
+      : (trackMatch ? trackMatch[1] : baseName.replace(/\.md$/i, ''));
+    handoverFiles.push({
+      path: toRelPosix(resolvedFile),
+      name: baseName,
+      trackLabel,
+      isDefault
+    });
+  };
+
+  for (let i = 0; i < handoverDirs.length; i++) {
+    const dirAbs = path.resolve(handoverDirs[i]);
+    const dirKey = normalizeWorkspaceKey(dirAbs);
+    if (seenDirs.has(dirKey)) continue;
+    seenDirs.add(dirKey);
+    try {
+      if (!fs.existsSync(dirAbs) || !fs.statSync(dirAbs).isDirectory()) continue;
+      registerHandoverFile(path.join(dirAbs, 'HANDOVER.md'));
+      const entries = fs.readdirSync(dirAbs, { withFileTypes: true });
+      for (let j = 0; j < entries.length; j++) {
+        const ent = entries[j];
+        if (!ent.isFile()) continue;
+        if (/^HANDOVER_.+\.md$/i.test(ent.name) && !/\.draft\.md$/i.test(ent.name)) {
+          registerHandoverFile(path.join(dirAbs, ent.name));
+        }
+      }
+      if (handoverFiles.length === 0) {
+        registerHandoverFile(path.join(dirAbs, 'HANDOVER.draft.md'));
       }
     } catch (_) {}
   }
+
+  handoverFiles.sort((a, b) => {
+    if (a.isDefault !== b.isDefault) return a.isDefault ? -1 : 1;
+    return a.name.localeCompare(b.name);
+  });
+
+  const handoverPath = handoverFiles.length > 0 ? handoverFiles[0].path : '';
 
   return {
     ...agent,
     rulePath,
     handoverPath,
+    handoverFiles,
     hasRule: Boolean(rulePath),
-    hasHandover: Boolean(handoverPath)
+    hasHandover: handoverFiles.length > 0
   };
 }
 

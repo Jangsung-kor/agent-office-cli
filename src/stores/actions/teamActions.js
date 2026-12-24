@@ -7,7 +7,6 @@ import { readJsonResponse } from '@/utils/http';
 export async function handleTeamAction(type, payload, ctx) {
   const {
     activeModal,
-    teamPresets,
     currentTeamExport,
     presetApplying,
     rosterLoading,
@@ -20,18 +19,14 @@ export async function handleTeamAction(type, payload, ctx) {
   switch (type) {
     case 'OPEN_TEAM_MODAL': {
       activeModal.value = 'teamRoster';
-      await Promise.all([
-        dispatchAction({ type: 'FETCH_AGENTS', payload: { refresh: false } }),
-        dispatchAction({ type: 'FETCH_TEAM_PRESETS' })
-      ]);
+      await dispatchAction({ type: 'FETCH_AGENTS', payload: { refresh: false } });
       return true;
     }
     case 'FETCH_TEAM_PRESETS': {
       try {
         const res = await fetch('/api/agents/presets');
-        const data = await readJsonResponse(res, '팀 프리셋 조회');
+        const data = await readJsonResponse(res, '현재 팀 구성 조회');
         if (res.ok && data.ok) {
-          teamPresets.value = Array.isArray(data.presets) ? data.presets : [];
           currentTeamExport.value = data.currentTeam || null;
         }
       } catch (_) {}

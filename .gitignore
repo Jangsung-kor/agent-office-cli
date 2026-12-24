@@ -25,6 +25,7 @@ handovers/
 .agent-office-naver-profile/
 .agent-office-instagram-profile/
 .agent-office-campaign-profile/
+.office-profiles/
 *.log
 
 # Environment files

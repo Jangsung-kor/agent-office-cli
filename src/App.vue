@@ -103,16 +103,17 @@
         <div class="agent-strip">
           <div class="agent-tabs">
             <button
-              v-for="agent in store.officeAgents"
+              v-for="agent in groupedOfficeAgents"
               :key="agent.id"
               type="button"
               :class="['agent-chip', { 'is-selected': agent.id === store.selectedAgentId, 'is-task-desk': agent.isTaskDesk }]"
               @click="handleAction({ type: 'SELECT_AGENT', payload: { agentId: agent.id } })"
             >
               <span :class="['chip-dot', `state-${(agent.state || 'IDLE').toLowerCase()}`]"></span>
-              <span>{{ agent.name }}</span>
+              <span v-if="getTabParts(agent).shelfBadge" class="chip-shelf-badge">{{ getTabParts(agent).shelfBadge }}</span>
+              <span>{{ getTabParts(agent).label }}</span>
               <span
-                v-if="store.officeAgents.length > 1"
+                v-if="!agent.isDynamicWorker && store.officeAgents.length > 1"
                 class="chip-close"
                 title="세션 탭 닫기 (대화 기록은 유지)"
                 @click.stop="closeSessionTab(agent)"
@@ -278,6 +279,44 @@ const isCurrentAgentWorking = computed(() =>
   )
 );
 
+// 같은 서재(에이전트) 소속 세션 탭끼리 인접 정렬해 하위 업무 흐름을 한눈에 구분
+const groupedOfficeAgents = computed(() => {
+  const list = Array.isArray(store.officeAgents) ? store.officeAgents : [];
+  const groups = new Map();
+  const order = [];
+  for (let i = 0; i < list.length; i++) {
+    const ag = list[i];
+    if (!ag) continue;
+    const key = ag.shelfName ? `shelf:${ag.shelfName}` : '__unassigned__';
+    if (!groups.has(key)) {
+      groups.set(key, []);
+      if (key !== '__unassigned__') order.push(key);
+    }
+    groups.get(key).push(ag);
+  }
+  if (groups.has('__unassigned__')) order.push('__unassigned__');
+  const sorted = [];
+  for (let i = 0; i < order.length; i++) {
+    sorted.push(...groups.get(order[i]));
+  }
+  return sorted;
+});
+
+function getTabParts(agent) {
+  if (!agent) return { shelfBadge: '', label: '' };
+  const shelf = String(agent.shelfName || '').trim();
+  const fullName = String(agent.name || agent.id || '').trim();
+  if (!shelf || fullName === shelf) {
+    return { shelfBadge: '', label: fullName };
+  }
+  const prefixDot = `${shelf} · `;
+  const subLabel = fullName.startsWith(prefixDot) ? fullName.slice(prefixDot.length).trim() : fullName;
+  return {
+    shelfBadge: shelf,
+    label: subLabel || fullName
+  };
+}
+
 const selectableSessions = computed(() =>
   (store.sessions || []).filter(s => !s.archived || s.convId === selectedMapConvId.value)
 );
@@ -336,6 +375,7 @@ const sessionGroups = computed(() => {
 const hudInfo = computed(() => ({
   bridgeConnected: store.bridgeConnected,
   bridgeVersion: store.bridgeVersion,
+  instanceProfile: store.instanceProfile,
   providerId: store.activeProvider,
   providerName: (store.providerCapabilities && store.providerCapabilities.name) || 'ANTIGRAVITY',
   accountInfo: store.accountInfo,
@@ -990,6 +1030,16 @@ body,
     border-style: solid;
     color: $text-primary;
   }
+}
+
+.chip-shelf-badge {
+  padding: 0 4px;
+  border-radius: 3px;
+  background-color: $bg-elevated;
+  border: 1px solid $border-strong;
+  color: $term-blue;
+  font-size: 10px;
+  font-weight: 700;
 }
 
 .chip-close {

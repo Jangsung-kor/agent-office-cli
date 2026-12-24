@@ -36,15 +36,56 @@ const {
 } = require('./taskDeskStore');
 const { handleTaskDeskRoutes } = require('./routes/taskDeskRoutes');
 
-// 기본 포트 3110 사용 (포트 충돌 방지)
-const PORT = Number(process.env.OFFICE_PORT || 3110);
+function readCliArgValue(flagName) {
+  const argv = process.argv.slice(2);
+  for (let i = 0; i < argv.length; i++) {
+    const arg = String(argv[i] || '');
+    if (arg === flagName && i + 1 < argv.length) {
+      return String(argv[i + 1] || '').trim();
+    }
+    if (arg.startsWith(`${flagName}=`)) {
+      return arg.slice(flagName.length + 1).trim();
+    }
+  }
+  return '';
+}
+
+// 다중 독립 웹 창 실행을 위한 포트·프로필·데이터 디렉터리 해석
+const PORT = Number(readCliArgValue('--port') || process.env.OFFICE_PORT || 3110);
 const HOST = process.env.OFFICE_HOST || '127.0.0.1';
 const BRIDGE_VERSION = '2026-11-25-cli-v4';
 const PROJECT_ROOT = path.resolve(__dirname, '..');
 const DIST_DIR = path.join(PROJECT_ROOT, 'dist');
-const STATE_FILE = path.join(PROJECT_ROOT, 'office_state.json');
-const MAPPING_FILE = path.join(PROJECT_ROOT, 'office_mapping.json');
-const CONFIG_FILE = path.join(PROJECT_ROOT, 'office_config.json');
+
+const RAW_PROFILE_NAME = readCliArgValue('--profile') || String(process.env.OFFICE_PROFILE || '').trim();
+const SAFE_PROFILE_SLUG = RAW_PROFILE_NAME
+  ? RAW_PROFILE_NAME.replace(/[\\/:*?"<>|]/g, '').replace(/\s+/g, '_').slice(0, 40)
+  : '';
+const RAW_DATA_DIR = readCliArgValue('--data-dir') || String(process.env.OFFICE_DATA_DIR || '').trim();
+const DATA_DIR = RAW_DATA_DIR
+  ? path.resolve(RAW_DATA_DIR)
+  : (SAFE_PROFILE_SLUG ? path.join(PROJECT_ROOT, '.office-profiles', SAFE_PROFILE_SLUG) : PROJECT_ROOT);
+if (DATA_DIR !== PROJECT_ROOT) {
+  fs.mkdirSync(DATA_DIR, { recursive: true });
+}
+
+const STATE_FILE = path.join(DATA_DIR, 'office_state.json');
+const MAPPING_FILE = path.join(DATA_DIR, 'office_mapping.json');
+const CONFIG_FILE = path.join(DATA_DIR, 'office_config.json');
+
+const INITIAL_WORKSPACE = readCliArgValue('--workspace') || String(process.env.OFFICE_WORKSPACE || '').trim();
+if (INITIAL_WORKSPACE) {
+  try {
+    const resolvedInitWs = path.resolve(INITIAL_WORKSPACE);
+    if (fs.existsSync(resolvedInitWs) && fs.statSync(resolvedInitWs).isDirectory()) {
+      const savedInitCfg = readJsonSafe(CONFIG_FILE, {});
+      if (savedInitCfg.targetWorkspace !== resolvedInitWs) {
+        savedInitCfg.targetWorkspace = resolvedInitWs;
+        fs.writeFileSync(CONFIG_FILE, JSON.stringify(savedInitCfg, null, 2), 'utf8');
+      }
+    }
+  } catch (_) {}
+}
 
 const POLL_INTERVAL_MS = 1000;
 
@@ -123,7 +164,7 @@ function getActiveProvider() {
 function getMappingFile(providerId = activeProviderId) {
   return providerId === 'antigravity'
     ? MAPPING_FILE
-    : path.join(PROJECT_ROOT, `office_mapping.${providerId}.json`);
+    : path.join(DATA_DIR, `office_mapping.${providerId}.json`);
 }
 
 /**
@@ -135,7 +176,7 @@ function getMappingFile(providerId = activeProviderId) {
 function getStateFile(providerId = activeProviderId) {
   return providerId === 'antigravity'
     ? STATE_FILE
-    : path.join(PROJECT_ROOT, `office_state.${providerId}.json`);
+    : path.join(DATA_DIR, `office_state.${providerId}.json`);
 }
 
 /**
@@ -146,8 +187,8 @@ function getStateFile(providerId = activeProviderId) {
  */
 function getSessionMetaFile(providerId = activeProviderId) {
   return providerId === 'antigravity'
-    ? path.join(PROJECT_ROOT, 'office_sessions_meta.json')
-    : path.join(PROJECT_ROOT, `office_sessions_meta.${providerId}.json`);
+    ? path.join(DATA_DIR, 'office_sessions_meta.json')
+    : path.join(DATA_DIR, `office_sessions_meta.${providerId}.json`);
 }
 
 /**
@@ -277,7 +318,7 @@ function setTargetWorkspace(nextPath) {
  */
 function resolveAgentWorkspace(agentId) {
   try {
-    const tasksFile = getTasksFile(PROJECT_ROOT, activeProviderId);
+    const tasksFile = getTasksFile(DATA_DIR, activeProviderId);
     const desk = readTaskDesks(tasksFile).find(d => d && !d.archived && d.id === agentId);
     if (desk && desk.workspacePath && fs.existsSync(desk.workspacePath)) {
       return desk.workspacePath;
@@ -380,7 +421,7 @@ function buildSnapshot(providerId = activeProviderId) {
   const explicitStateFile = readJsonSafe(getStateFile(provider.id), {});
   const explicitAgents = explicitStateFile.agents || {};
   const allShelves = Array.isArray(workspaceRoster.allAgents) ? workspaceRoster.allAgents : [];
-  const tasksFile = getTasksFile(PROJECT_ROOT, provider.id);
+  const tasksFile = getTasksFile(DATA_DIR, provider.id);
   const physicalDesks = ensureDefaultPhysicalDesk(tasksFile, getTargetWorkspace());
   const taskDeskDefs = ensureDefaultTaskDesk(tasksFile, getTargetWorkspace()).map(desk => ({
     id: desk.id,
@@ -706,7 +747,7 @@ function buildSnapshot(providerId = activeProviderId) {
   }
 
   // 닫히거나 보관된 task_mx... 탭도 원래 연결된 서재(에이전트) 이름을 표시할 수 있도록 조회 맵 구성
-  const allSavedDesks = readTaskDesks(getTasksFile(PROJECT_ROOT, provider.id));
+  const allSavedDesks = readTaskDesks(getTasksFile(DATA_DIR, provider.id));
   const savedDeskById = new Map();
   const savedDeskByConvId = new Map();
   for (let i = 0; i < allSavedDesks.length; i++) {
@@ -854,6 +895,11 @@ function buildSnapshot(providerId = activeProviderId) {
     timestamp: new Date().toISOString(),
     bridgeConnected: true,
     bridgeVersion: BRIDGE_VERSION,
+    instanceProfile: {
+      name: RAW_PROFILE_NAME || '',
+      port: PORT,
+      isIsolated: DATA_DIR !== PROJECT_ROOT
+    },
     providerId: provider.id,
     providerLabel: caps.label,
     cliCommand: caps.cliCommand,
@@ -1073,7 +1119,7 @@ function deleteSessionsByIds(provider, runtime, convIds) {
   fs.writeFileSync(mappingFile, JSON.stringify(mapping, null, 2), 'utf8');
   fs.writeFileSync(metaFile, JSON.stringify(metaMap, null, 2), 'utf8');
   if (deletedIds.length > 0) {
-    clearTaskDesksByConvIds(getTasksFile(PROJECT_ROOT, provider.id), deletedIds);
+    clearTaskDesksByConvIds(getTasksFile(DATA_DIR, provider.id), deletedIds);
   }
   return deletedIds;
 }
@@ -1252,7 +1298,7 @@ const server = http.createServer(async (req, res) => {
         fs.writeFileSync(mappingFile, JSON.stringify(mapping, null, 2), 'utf8');
       }
       if (archivedConvIds.length > 0) {
-        clearTaskDesksByConvIds(getTasksFile(PROJECT_ROOT, provider.id), archivedConvIds);
+        clearTaskDesksByConvIds(getTasksFile(DATA_DIR, provider.id), archivedConvIds);
       }
       broadcastSnapshot();
       sendJson(res, 200, { ok: true, providerId: provider.id, meta: metaMap });
@@ -1402,7 +1448,7 @@ const server = http.createServer(async (req, res) => {
       fs.writeFileSync(mappingFile, JSON.stringify(mapping, null, 2), 'utf8');
       if (agentId) {
         try {
-          bindTaskDeskConvId(getTasksFile(PROJECT_ROOT, activeProviderId), agentId, convId || null);
+          bindTaskDeskConvId(getTasksFile(DATA_DIR, activeProviderId), agentId, convId || null);
         } catch (_) {}
       }
       broadcastSnapshot();
@@ -1475,6 +1521,7 @@ const server = http.createServer(async (req, res) => {
         targetWorkspace: handoverTarget.targetWorkspace,
         rulesDir: handoverTarget.rulesDir,
         domainPath: handoverTarget.domainPath,
+        handoverPath: (agentSnap && agentSnap.handoverPath) || '',
         fallbackBaseDir: PROJECT_ROOT
       });
       sendJson(res, 200, { ok: true, ...result });
@@ -1647,7 +1694,7 @@ const server = http.createServer(async (req, res) => {
         onStreamEvent: (eventName, payload) => {
           if (agentSnap && agentSnap.isTaskDesk && payload && payload.convId) {
             try {
-              bindTaskDeskConvId(getTasksFile(PROJECT_ROOT, jobProviderId), agentId, payload.convId);
+              bindTaskDeskConvId(getTasksFile(DATA_DIR, jobProviderId), agentId, payload.convId);
             } catch (_) {}
           }
           broadcastSseEvent(eventName, { ...payload, providerId: jobProviderId });
@@ -1712,6 +1759,7 @@ const server = http.createServer(async (req, res) => {
   // 10~11. 동적 업무 책상·오류 해석·문서 미리보기·안전 종료·외부 연동 라우트 위임
   if (await handleTaskDeskRoutes(req, res, urlPath, {
     PROJECT_ROOT,
+    DATA_DIR,
     getActiveProvider,
     getRuntime,
     getTargetWorkspace,

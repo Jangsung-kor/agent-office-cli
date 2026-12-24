@@ -30,6 +30,7 @@ export const useOfficeStore = defineStore('office', () => {
 
   const bridgeConnected = ref(false);
   const bridgeVersion = ref('-');
+  const instanceProfile = ref({ name: '', port: 3110, isIsolated: false });
   const bridgeOutdated = computed(
     () => bridgeConnected.value && bridgeVersion.value !== EXPECTED_BRIDGE_VERSION
   );
@@ -69,7 +70,6 @@ export const useOfficeStore = defineStore('office', () => {
   });
   const models = ref([]);
   const rosterLoading = ref(false);
-  const teamPresets = ref([]);
   const currentTeamExport = ref(null);
   const presetApplying = ref(false);
 
@@ -131,7 +131,7 @@ export const useOfficeStore = defineStore('office', () => {
 
     const baseList = assignAgentSeats(baseMap);
 
-    const dynamicWorkers = resolveDynamicWorkers(sessions.value, assignedConvIds).map(w => {
+    const dynamicWorkers = resolveDynamicWorkers(sessions.value, assignedConvIds, targetWorkspace.value).map(w => {
       const pos = isLoungeState(w.state) ? w.lounge : w.desk;
       return {
         ...w,
@@ -411,6 +411,16 @@ export const useOfficeStore = defineStore('office', () => {
 
     bridgeConnected.value = Boolean(snap.bridgeConnected);
     bridgeVersion.value = snap.bridgeVersion || '-';
+    if (snap.instanceProfile) {
+      instanceProfile.value = snap.instanceProfile;
+      if (typeof document !== 'undefined') {
+        const pName = snap.instanceProfile.name;
+        const pPort = snap.instanceProfile.port;
+        document.title = pName
+          ? `[${pName}] Agent Office (:${pPort})`
+          : (snap.instanceProfile.isIsolated ? `Agent Office (:${pPort})` : 'Agent Office CLI');
+      }
+    }
     const prevWorkspace = targetWorkspace.value;
     targetWorkspace.value = snap.targetWorkspace || '';
     const workspaceChanged = Boolean(snap.targetWorkspace && snap.targetWorkspace !== prevWorkspace);
@@ -695,7 +705,6 @@ export const useOfficeStore = defineStore('office', () => {
     try {
       if (await handleTeamAction(type, payload, {
         activeModal,
-        teamPresets,
         currentTeamExport,
         presetApplying,
         rosterLoading,
@@ -1067,43 +1076,6 @@ export const useOfficeStore = defineStore('office', () => {
         }
         break;
       }
-      case 'HIRE_AND_DISPATCH_AGENT': {
-        const cleanId = typeof (payload && payload.id) === 'string' ? payload.id.trim() : '';
-        const cleanName = typeof (payload && payload.name) === 'string' ? payload.name.trim() : '';
-        const cleanRole = typeof (payload && payload.role) === 'string' ? payload.role.trim() : '';
-        const firstPrompt = typeof (payload && payload.prompt) === 'string' ? payload.prompt.trim() : '';
-        const fromAgentId = (payload && payload.fromAgentId) || selectedAgentId.value || 'Master';
-        if (!cleanId) break;
-
-        await dispatchAction({
-          type: 'CREATE_AGENT',
-          payload: {
-            id: cleanId,
-            name: cleanName || cleanId,
-            role: cleanRole,
-            instructions: Array.isArray(payload && payload.instructions)
-              ? payload.instructions.join('\n')
-              : ((payload && payload.instructions) || ''),
-            quickPrompts: Array.isArray(payload && payload.quickPrompts) ? payload.quickPrompts : [],
-            createRuleFile: true
-          }
-        });
-
-        const createdExists = Boolean(
-          agents.value[cleanId] || (allAgents.value || []).some(a => a && a.id === cleanId)
-        );
-        if (!createdExists) break;
-
-        if (firstPrompt) {
-          await dispatchAction({
-            type: 'DISPATCH_AGENT_TASK',
-            payload: { agentId: cleanId, prompt: firstPrompt, fromAgentId }
-          });
-        } else {
-          await dispatchAction({ type: 'SELECT_AGENT', payload: { agentId: cleanId } });
-        }
-        break;
-      }
       case 'STAGE_AGENT_PROMPT': {
         const targetId = payload && payload.agentId;
         const text = typeof (payload && payload.prompt) === 'string' ? payload.prompt : '';
@@ -1248,6 +1220,7 @@ export const useOfficeStore = defineStore('office', () => {
   return {
     bridgeConnected,
     bridgeVersion,
+    instanceProfile,
     bridgeOutdated,
     activeProvider,
     providers,
@@ -1266,7 +1239,6 @@ export const useOfficeStore = defineStore('office', () => {
     allAgents,
     activeAgentIds,
     rosterLoading,
-    teamPresets,
     currentTeamExport,
     presetApplying,
     officeAgents,

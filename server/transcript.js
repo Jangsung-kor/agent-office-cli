@@ -1372,6 +1372,7 @@ function writeHandoverMarkdownFile({
   targetWorkspace,
   rulesDir,
   domainPath,
+  handoverPath,
   fallbackBaseDir
 }) {
   const healthLabel = fileSizeMB >= 10 ? '위험' : (fileSizeMB >= 5 ? '주의' : '양호');
@@ -1413,28 +1414,48 @@ function writeHandoverMarkdownFile({
 
   let targetDir = '';
   let relDir = '';
+  let canonicalBaseName = 'HANDOVER.md';
 
-  if (hasPerAgentRuleDir) {
-    // 다중 에이전트 프로젝트: Rules/Personal/<Agent_Name>/HANDOVER.md
-    targetDir = path.join(workspaceRulesBase, effectiveAgentId);
-    relDir = `${effectiveRulesSub}/${effectiveAgentId}`;
-  } else if (workspaceNorm) {
-    // 단일 프로젝트: <workspace>/HANDOVER.md
-    targetDir = workspaceNorm;
-    relDir = '';
-  } else {
-    targetDir = path.join(fallbackBaseDir, 'handovers', effectiveAgentId);
-    relDir = `handovers/${effectiveAgentId}`;
+  // 세션 탭에 특정 트랙 인수인계서(예: HANDOVER_global.md)가 지정되어 있으면 정본 HANDOVER.md를 건드리지 않고 해당 트랙에 반납
+  const cleanCustomHandover = typeof handoverPath === 'string' && !handoverPath.includes('..')
+    ? handoverPath.trim()
+    : '';
+  if (cleanCustomHandover && /\.md$/i.test(cleanCustomHandover)) {
+    const absCustom = path.isAbsolute(cleanCustomHandover)
+      ? path.resolve(cleanCustomHandover)
+      : (workspaceNorm ? path.resolve(workspaceNorm, cleanCustomHandover) : '');
+    if (absCustom) {
+      targetDir = path.dirname(absCustom);
+      canonicalBaseName = path.basename(absCustom).replace(/\.draft\.md$/i, '.md');
+      const relDirRaw = workspaceNorm ? path.relative(workspaceNorm, targetDir).replace(/\\/g, '/') : '';
+      relDir = (!relDirRaw.startsWith('..') && !path.isAbsolute(relDirRaw)) ? relDirRaw : '';
+    }
+  }
+
+  if (!targetDir) {
+    if (hasPerAgentRuleDir) {
+      // 다중 에이전트 프로젝트: Rules/Personal/<Agent_Name>/HANDOVER.md
+      targetDir = path.join(workspaceRulesBase, effectiveAgentId);
+      relDir = `${effectiveRulesSub}/${effectiveAgentId}`;
+    } else if (workspaceNorm) {
+      // 단일 프로젝트: <workspace>/HANDOVER.md
+      targetDir = workspaceNorm;
+      relDir = '';
+    } else {
+      targetDir = path.join(fallbackBaseDir, 'handovers', effectiveAgentId);
+      relDir = `handovers/${effectiveAgentId}`;
+    }
   }
   fs.mkdirSync(targetDir, { recursive: true });
 
-  // 정본 HANDOVER.md 존재 시 덮어쓰지 않고 HANDOVER.draft.md로 임시 생성해 병합 유도
-  const canonicalPath = path.join(targetDir, 'HANDOVER.md');
+  // 정본 파일 존재 시 덮어쓰지 않고 *.draft.md로 임시 생성해 병합 유도
+  const canonicalPath = path.join(targetDir, canonicalBaseName);
   const isExistingHandover = fs.existsSync(canonicalPath);
-  const fileName = isExistingHandover ? 'HANDOVER.draft.md' : 'HANDOVER.md';
+  const draftBaseName = canonicalBaseName.replace(/\.md$/i, '.draft.md');
+  const fileName = isExistingHandover ? draftBaseName : canonicalBaseName;
   const filePath = path.join(targetDir, fileName);
   const relPath = relDir ? `${relDir}/${fileName}` : fileName;
-  const bootstrapHandoverPath = relDir ? `${relDir}/HANDOVER.md` : 'HANDOVER.md';
+  const bootstrapHandoverPath = relDir ? `${relDir}/${canonicalBaseName}` : canonicalBaseName;
   const recentReqLines = userPrompts.slice(-5).map((p, idx) => `${idx + 1}. ${p.replace(/\n+/g, ' / ')}`);
   const fileLines = Array.from(modifiedFiles.entries()).slice(-20).map(([p, op]) => `- \`${p}\` (${op})`);
   const cmdLines = commandList.slice(-8).map(c => `- ${c}`);
@@ -1515,7 +1536,7 @@ ${relRuleRef ? `> - 참조 규칙: \`${relRuleRef}\`\n` : ''}> - 인수인계서
  * @param {Object} params
  * @return {Object}
  */
-function generateHandoverDocument({ agentId, ruleAgentId, convId, targetWorkspace, rulesDir, domainPath, fallbackBaseDir }) {
+function generateHandoverDocument({ agentId, ruleAgentId, convId, targetWorkspace, rulesDir, domainPath, handoverPath, fallbackBaseDir }) {
   const found = findCliTranscriptPath(convId);
   if (!found) {
     throw new Error('CLI 세션 로그 파일을 찾을 수 없습니다: ' + convId);
@@ -1597,6 +1618,7 @@ function generateHandoverDocument({ agentId, ruleAgentId, convId, targetWorkspac
     targetWorkspace,
     rulesDir,
     domainPath,
+    handoverPath,
     fallbackBaseDir
   });
 }
