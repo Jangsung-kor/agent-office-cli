@@ -369,10 +369,13 @@ function triggerPhotoPicker() {
 }
 
 function openMobileQrUpload() {
-  const agentId = (props.formData && props.formData.agent && props.formData.agent.id) || '';
-  emitAction('OPEN_MOBILE_UPLOAD_QR', {
-    agentId,
-    maxPhotos: maxWorkflowPhotos.value
+  const agentId = (props.formData && (props.formData.agentId || (props.formData.agent && props.formData.agent.id))) || '';
+  emit('action', {
+    type: 'OPEN_MOBILE_UPLOAD_QR',
+    payload: {
+      agentId,
+      maxPhotos: maxWorkflowPhotos.value
+    }
   });
 }
 
