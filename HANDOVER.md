@@ -1,7 +1,7 @@
 # agent-office-cli 작업 인수인계서 (HANDOVER)
 
-- **최종 갱신일**: 2026-12-24
-- **최신 반영**: 프로젝트 단위 에이전트·복수 `HANDOVER_*.md` 트랙 · 에이전트별 세션 그룹핑 · 다중 독립 웹 창(`3110~3119`) 및 경로 격리 · 대화창 청크 로딩 · 모달 외부 클릭 닫힘 방지
+- **최종 갱신일**: 2026-12-29
+- **최신 반영**: 대화창 스크롤·이전 대화 청크 로딩 수정 · 다중 창 토큰 모달 세션명/에이전트명 공유 및 `현재 경로만` 필터
 - **프로젝트**: `agent-office-cli` (Vue 3 + Vite 4 + Node.js HTTP/SSE Bridge)
 - **관련 문서**: [AGENTS.md](./AGENTS.md) · [SPEC.md](./SPEC.md) · [GUIDE.md](./GUIDE.md) · [docs/roadmap/README.md](./docs/roadmap/README.md)
 
@@ -21,6 +21,16 @@
 ---
 
 ## 2. 최근 구현 및 해결 이력
+
+### 2026-12-28 ~ 2026-12-29: 대화창 스크롤·이전 대화 청크 로딩 수정 · 다중 창 토큰 모달 정합성
+- **대화창 스크롤 하단 복귀 및 `이전 대화 N개 더 보기` 버그 수정**:
+  - [AgentChatPanel.vue](./src/components/AgentChatPanel.vue), [AgentRawLogTab.vue](./src/components/AgentRawLogTab.vue): 상향 `wheel`/`touchmove` 시 즉시 하단 고정 해제, 바닥 판정 임계값 축소(`36px` -> `8px`), `AgentRawLogTab.vue` 하단 고정 가드 추가 및 `.terminal-scroll` `overflow-anchor: none` 적용.
+  - [AgentChatPanel.vue](./src/components/AgentChatPanel.vue): `watch(() => [a, b])`가 1초 SSE 스냅샷마다 새 배열 참조로 재실행되어 `visibleChatLimit`를 12로 되돌리던 원인을 `watch([() => a, () => b])` getter 배열로 수정하고 실제 에이전트·세션 전환 시에만 초기화하도록 이동.
+  - [server/transcript.js](./server/transcript.js), [server/providers/codexProvider.js](./server/providers/codexProvider.js), [officeStore.js](./src/stores/officeStore.js), [src/App.vue](./src/App.vue): `readSessionMessages()`를 도구 스텝이 아닌 실제 표시 대화 메시지 기준 역방향 집계(`totalChatCount`, `hasMore`)로 개선하고 `LOAD_MORE_MESSAGES` 서버 추가 조회(+60 / 전체 최대 5000) 연동.
+- **다중 창 토큰 모달 세션 별칭·에이전트명 공유 및 `현재 경로만` 필터**:
+  - [server/bridge.js](./server/bridge.js): `office_sessions_meta*.json`을 프로젝트 루트 공용 경로로 통일(기존 `.office-profiles/*` 메타 자동 1회 마이그레이션)하고 `saveSessionAgentLabel()`·스냅샷 백필로 창 간 세션 별칭·에이전트명 일관 표시.
+  - [server/transcript.js](./server/transcript.js), [server/providers/codexProvider.js](./server/providers/codexProvider.js): `detectAgentRole()` 전 `resolvedWorkspacePath`를 선행 계산해 타 워크스페이스 세션이 현재 창 에이전트 키워드로 오매칭되지 않도록 차단.
+  - [src/App.vue](./src/App.vue), [TokenUsageModal.vue](./src/components/TokenUsageModal.vue): `tokenModalData`에 `targetWorkspace` 전달 및 `현재 경로만` 체크박스 필터 추가.
 
 ### 2026-12-23 ~ 2026-12-24: 다중 트랙 인수인계 · 다중 독립 웹 창(`3110~3119`) · 경로 격리 · 청크 로딩
 - **모달 배경 클릭 닫힘 방지**:

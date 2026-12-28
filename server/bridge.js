@@ -179,16 +179,91 @@ function getStateFile(providerId = activeProviderId) {
     : path.join(DATA_DIR, `office_state.${providerId}.json`);
 }
 
+const migratedSessionMetaProviders = new Set();
+
 /**
- * 프로바이더별 세션 정리/보관/별칭 메타 파일 경로 조회
+ * 프로바이더별 세션 정리/보관/별칭/에이전트명 메타 파일 경로 조회 (모든 창 공용: PROJECT_ROOT)
  * @author Jangsung
  * @param {String} providerId
  * @return {String}
  */
 function getSessionMetaFile(providerId = activeProviderId) {
-  return providerId === 'antigravity'
-    ? path.join(DATA_DIR, 'office_sessions_meta.json')
-    : path.join(DATA_DIR, `office_sessions_meta.${providerId}.json`);
+  const fileName = providerId === 'antigravity'
+    ? 'office_sessions_meta.json'
+    : `office_sessions_meta.${providerId}.json`;
+  const sharedFile = path.join(PROJECT_ROOT, fileName);
+
+  // 기존 독립 창(.office-profiles/*)에 저장되어 있던 세션 별칭을 프로세스당 1회 공용 파일로 흡수
+  if (!migratedSessionMetaProviders.has(providerId)) {
+    migratedSessionMetaProviders.add(providerId);
+    const profilesRoot = path.join(PROJECT_ROOT, '.office-profiles');
+    if (fs.existsSync(profilesRoot)) {
+      try {
+        const merged = readJsonSafe(sharedFile, {});
+        let changed = false;
+        const dirs = fs.readdirSync(profilesRoot, { withFileTypes: true });
+        for (let i = 0; i < dirs.length; i++) {
+          if (!dirs[i].isDirectory()) continue;
+          const legacyFile = path.join(profilesRoot, dirs[i].name, fileName);
+          if (!fs.existsSync(legacyFile)) continue;
+          const legacyMap = readJsonSafe(legacyFile, {});
+          for (const [cid, entry] of Object.entries(legacyMap)) {
+            if (!cid || !entry || typeof entry !== 'object') continue;
+            const cur = merged[cid];
+            if (!cur) {
+              merged[cid] = entry;
+              changed = true;
+            } else {
+              const curAlias = typeof cur.alias === 'string' ? cur.alias.trim() : '';
+              const legAlias = typeof entry.alias === 'string' ? entry.alias.trim() : '';
+              const nextAlias = curAlias || legAlias;
+              const nextAgentLabel = cur.agentLabel || entry.agentLabel || '';
+              if (nextAlias !== (cur.alias || '') || nextAgentLabel !== (cur.agentLabel || '')) {
+                merged[cid] = {
+                  ...cur,
+                  ...(nextAlias ? { alias: nextAlias } : {}),
+                  ...(nextAgentLabel ? { agentLabel: nextAgentLabel } : {})
+                };
+                changed = true;
+              }
+            }
+          }
+        }
+        if (changed) {
+          fs.writeFileSync(sharedFile, JSON.stringify(merged, null, 2), 'utf8');
+        }
+      } catch (_) {}
+    }
+  }
+
+  return sharedFile;
+}
+
+/**
+ * 공용 세션 메타에 실제 서재/에이전트 표시명을 기록 (모든 독립 창 간 에이전트 컬럼 일관성 유지)
+ * @author Jangsung
+ * @param {String} providerId
+ * @param {String} convId
+ * @param {String} agentLabel
+ */
+function saveSessionAgentLabel(providerId, convId, agentLabel) {
+  const cleanConv = typeof convId === 'string' ? convId.trim() : '';
+  const cleanLabel = typeof agentLabel === 'string' ? agentLabel.trim().slice(0, 60) : '';
+  if (!cleanConv || !cleanLabel || cleanLabel.startsWith('task_') || !isValidConvId(cleanConv)) return;
+  try {
+    const metaFile = getSessionMetaFile(providerId);
+    const metaMap = readJsonSafe(metaFile, {});
+    const prev = metaMap[cleanConv] || {};
+    if (prev.agentLabel === cleanLabel) return;
+    metaMap[cleanConv] = {
+      alias: typeof prev.alias === 'string' ? prev.alias : '',
+      archived: Boolean(prev.archived),
+      archivedAt: prev.archivedAt || null,
+      agentLabel: cleanLabel,
+      updatedAt: prev.updatedAt || new Date().toISOString()
+    };
+    fs.writeFileSync(metaFile, JSON.stringify(metaMap, null, 2), 'utf8');
+  } catch (_) {}
 }
 
 /**
@@ -763,23 +838,38 @@ function buildSnapshot(providerId = activeProviderId) {
     if (r && r.id) rosterNameById.set(r.id, r.name || r.id);
   }
 
-  const resolveSessionRoleLabel = (s, boundTaskDesk) => {
-    const ag = s.role && agentMap[s.role] ? agentMap[s.role] : null;
-    if (ag && (ag.shelfName || ag.name)) return ag.shelfName || ag.name;
-    if (boundTaskDesk && (boundTaskDesk.shelfName || boundTaskDesk.title)) {
-      return boundTaskDesk.shelfName || boundTaskDesk.title;
-    }
+  const resolveLocalDeskAgentLabel = (s, boundTaskDesk) => {
+    if (boundTaskDesk && boundTaskDesk.shelfName) return boundTaskDesk.shelfName;
     const saved = (s.role && savedDeskById.get(s.role)) || savedDeskByConvId.get(s.convId) || null;
     if (saved) {
       if (saved.shelfName) return saved.shelfName;
       if (saved.shelfId && rosterNameById.has(saved.shelfId)) return rosterNameById.get(saved.shelfId);
       if (saved.title && !String(saved.title).startsWith('task_')) return saved.title;
     }
+    if (boundTaskDesk && boundTaskDesk.title && !String(boundTaskDesk.title).startsWith('task_')) {
+      return boundTaskDesk.title;
+    }
+    const ag = s.role && agentMap[s.role] ? agentMap[s.role] : null;
+    if (ag && ag.shelfName) return ag.shelfName;
+    return '';
+  };
+
+  const resolveSessionRoleLabel = (s, boundTaskDesk, meta) => {
+    const localDeskLabel = resolveLocalDeskAgentLabel(s, boundTaskDesk);
+    if (localDeskLabel) return localDeskLabel;
+    if (meta && typeof meta.agentLabel === 'string' && meta.agentLabel.trim()) {
+      return meta.agentLabel.trim();
+    }
+    const ag = s.role && agentMap[s.role] ? agentMap[s.role] : null;
+    if (ag && (ag.shelfName || ag.name) && !String(ag.name).startsWith('task_')) {
+      return ag.shelfName || ag.name;
+    }
     if (s.role && rosterNameById.has(s.role)) return rosterNameById.get(s.role);
     if (s.role && !String(s.role).startsWith('task_')) return s.role;
     return '';
   };
 
+  let metaLabelsUpdated = false;
   const sessionList = detectedSessions.slice(0, 80).map(s => {
     const meta = sessionMetaMap[s.convId] || {};
     const rJob = runningByConvId.get(s.convId) || null;
@@ -788,7 +878,22 @@ function buildSnapshot(providerId = activeProviderId) {
     const startedAtIso = s.startedAtIso || u.startedAtIso || s.lastActiveIso || null;
     const durationMs = Number(s.durationMs || u.durationMs || 0);
     const boundTaskDesk = taskDeskByConvId.get(s.convId) || null;
-    const roleLabel = resolveSessionRoleLabel(s, boundTaskDesk);
+
+    // 현재 창에서 서재/에이전트명이 확인된 세션은 공용 메타에 백필해 다른 창에서도 동일하게 표시
+    const localLabel = resolveLocalDeskAgentLabel(s, boundTaskDesk);
+    if (localLabel && meta.agentLabel !== localLabel && isValidConvId(s.convId)) {
+      sessionMetaMap[s.convId] = {
+        alias: typeof meta.alias === 'string' ? meta.alias : '',
+        archived: Boolean(meta.archived),
+        archivedAt: meta.archivedAt || null,
+        agentLabel: localLabel,
+        updatedAt: meta.updatedAt || new Date().toISOString()
+      };
+      metaLabelsUpdated = true;
+    }
+
+    const effectiveMeta = sessionMetaMap[s.convId] || meta;
+    const roleLabel = resolveSessionRoleLabel(s, boundTaskDesk, effectiveMeta);
     return {
       convId: s.convId,
       origin: s.origin || provider.id,
@@ -804,9 +909,9 @@ function buildSnapshot(providerId = activeProviderId) {
       isManagedRunning: Boolean(rJob),
       runningAgentId: rJob ? rJob.agentId : null,
       pid: rJob ? rJob.pid : null,
-      archived: Boolean(meta.archived),
-      alias: typeof meta.alias === 'string' ? meta.alias : '',
-      archivedAt: meta.archivedAt || null,
+      archived: Boolean(effectiveMeta.archived),
+      alias: typeof effectiveMeta.alias === 'string' ? effectiveMeta.alias : '',
+      archivedAt: effectiveMeta.archivedAt || null,
       ageSec: s.ageSec,
       fileSizeMB: s.fileSizeMB,
       lastStepIndex: s.lastStepIndex,
@@ -823,6 +928,12 @@ function buildSnapshot(providerId = activeProviderId) {
       }
     };
   });
+
+  if (metaLabelsUpdated) {
+    try {
+      fs.writeFileSync(getSessionMetaFile(provider.id), JSON.stringify(sessionMetaMap, null, 2), 'utf8');
+    } catch (_) {}
+  }
 
   const todayKey = localDateKey(nowMs);
   const cutoff7dKey = localDateKey(nowMs - 6 * 24 * 60 * 60 * 1000);
@@ -1274,12 +1385,16 @@ const server = http.createServer(async (req, res) => {
           throw new Error('유효하지 않은 convId 형식입니다: ' + cid);
         }
         const prev = metaMap[cid] || {};
+        const nextAgentLabel = body.agentLabel !== undefined
+          ? String(body.agentLabel || '').trim().slice(0, 60)
+          : (prev.agentLabel || '');
         const next = {
           alias: body.alias !== undefined ? String(body.alias || '').trim().slice(0, 60) : (prev.alias || ''),
           archived: body.archived !== undefined ? Boolean(body.archived) : Boolean(prev.archived),
           archivedAt: body.archived !== undefined
             ? (body.archived ? nowIso : null)
             : (prev.archivedAt || null),
+          ...(nextAgentLabel ? { agentLabel: nextAgentLabel } : {}),
           updatedAt: nowIso
         };
         metaMap[cid] = next;
@@ -1448,7 +1563,10 @@ const server = http.createServer(async (req, res) => {
       fs.writeFileSync(mappingFile, JSON.stringify(mapping, null, 2), 'utf8');
       if (agentId) {
         try {
-          bindTaskDeskConvId(getTasksFile(DATA_DIR, activeProviderId), agentId, convId || null);
+          const boundDesk = bindTaskDeskConvId(getTasksFile(DATA_DIR, activeProviderId), agentId, convId || null);
+          if (convId && boundDesk && (boundDesk.shelfName || (boundDesk.title && !String(boundDesk.title).startsWith('task_')))) {
+            saveSessionAgentLabel(activeProviderId, convId, boundDesk.shelfName || boundDesk.title);
+          }
         } catch (_) {}
       }
       broadcastSnapshot();
@@ -1695,6 +1813,10 @@ const server = http.createServer(async (req, res) => {
           if (agentSnap && agentSnap.isTaskDesk && payload && payload.convId) {
             try {
               bindTaskDeskConvId(getTasksFile(DATA_DIR, jobProviderId), agentId, payload.convId);
+              const lbl = agentSnap.shelfName || (agentSnap.name && !String(agentSnap.name).startsWith('task_') ? agentSnap.name : '');
+              if (lbl) {
+                saveSessionAgentLabel(jobProviderId, payload.convId, lbl);
+              }
             } catch (_) {}
           }
           broadcastSseEvent(eventName, { ...payload, providerId: jobProviderId });

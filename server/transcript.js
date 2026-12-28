@@ -520,7 +520,7 @@ function matchRoleFromList(headItems, tailItems, candidateAgents) {
  * @param {Object} historyIndex
  * @return {String|null}
  */
-function detectAgentRole(convId, headItems, tailItems, manualMapping, activeAgents, historyIndex) {
+function detectAgentRole(convId, headItems, tailItems, manualMapping, activeAgents, historyIndex, resolvedWorkspacePath = null) {
   if (manualMapping && manualMapping[convId]) {
     const m = manualMapping[convId];
     return m === 'NONE' ? null : m;
@@ -528,9 +528,11 @@ function detectAgentRole(convId, headItems, tailItems, manualMapping, activeAgen
 
   const activeList = Array.isArray(activeAgents) ? activeAgents : [];
   const convMeta = historyIndex && historyIndex.byConvId ? historyIndex.byConvId.get(convId) : null;
+  const effectiveWsKey = (convMeta && convMeta.workspaceKey)
+    || (resolvedWorkspacePath ? normalizeFsPathKey(resolvedWorkspacePath) : '');
 
-  if (convMeta && convMeta.workspaceKey) {
-    const wsMatches = activeList.filter(a => a && a.workspaceKey && a.workspaceKey === convMeta.workspaceKey);
+  if (effectiveWsKey) {
+    const wsMatches = activeList.filter(a => a && a.workspaceKey && a.workspaceKey === effectiveWsKey);
     const nonPresetMatches = wsMatches.filter(a => a.source !== 'preset');
     if (wsMatches.length === 1) {
       return wsMatches[0].id;
@@ -890,8 +892,13 @@ function extractWorkspaceFromTranscriptItems(logPath, items, historyIndex = null
 function analyzeSessionActivity(convId, stat, headText, tailText, manualMapping, logPath, activeAgents, historyIndex) {
   const headItems = parseJsonLines(headText);
   const tailItems = parseJsonLines(tailText);
-  const role = detectAgentRole(convId, headItems, tailItems, manualMapping, activeAgents, historyIndex);
   const convMeta = historyIndex && historyIndex.byConvId ? historyIndex.byConvId.get(convId) : null;
+  let resolvedWorkspacePath = convMeta ? convMeta.workspacePath : null;
+  if (!resolvedWorkspacePath) {
+    resolvedWorkspacePath = extractWorkspaceFromTranscriptItems(logPath, headItems, historyIndex)
+      || extractWorkspaceFromTranscriptItems(logPath, tailItems, historyIndex);
+  }
+  const role = detectAgentRole(convId, headItems, tailItems, manualMapping, activeAgents, historyIndex, resolvedWorkspacePath);
 
   const now = Date.now();
   const ageSec = Math.max(0, (now - stat.mtimeMs) / 1000);
@@ -1026,12 +1033,6 @@ function analyzeSessionActivity(convId, stat, headText, tailText, manualMapping,
   }
 
   const tokenUsage = logPath ? readAntigravityTokenSummary(logPath, stat.size, stat.mtimeMs) : createEmptyTokenUsage();
-
-  let resolvedWorkspacePath = convMeta ? convMeta.workspacePath : null;
-  if (!resolvedWorkspacePath) {
-    resolvedWorkspacePath = extractWorkspaceFromTranscriptItems(logPath, headItems, historyIndex)
-      || extractWorkspaceFromTranscriptItems(logPath, tailItems, historyIndex);
-  }
 
   let startedMs = Infinity;
   for (let i = 0; i < headItems.length; i++) {
@@ -1213,8 +1214,34 @@ function readSessionMessages(convId, limit = 150) {
   }
 
   const steps = Array.from(mergedSteps.values());
-  const safeLimit = Math.max(1, Math.min(500, Number(limit) || 150));
-  const sliced = steps.length > safeLimit ? steps.slice(steps.length - safeLimit) : steps;
+  const safeLimit = Math.max(1, Math.min(5000, Number(limit) || 150));
+
+  // 도구 호출 전용 스텝 때문에 실제 대화가 잘리지 않도록, 본문 있는 대화 스텝이 safeLimit개 확보될 때까지 역순 탐색
+  const isChatStep = (st) => {
+    if (!st) return false;
+    if (st.type === 'USER_INPUT' || st.type === 'GENERIC') return true;
+    if (st.type === 'PLANNER_RESPONSE') {
+      if (typeof st.content === 'string' && st.content.trim()) return true;
+      if (Array.isArray(st.truncated_fields) && st.truncated_fields.includes('content')) return true;
+    }
+    return false;
+  };
+  let totalChatCount = 0;
+  for (let i = 0; i < steps.length; i++) {
+    if (isChatStep(steps[i])) totalChatCount += 1;
+  }
+  let startIdx = 0;
+  let counted = 0;
+  for (let i = steps.length - 1; i >= 0; i--) {
+    if (isChatStep(steps[i])) {
+      counted += 1;
+      if (counted >= safeLimit) {
+        startIdx = i;
+        break;
+      }
+    }
+  }
+  const sliced = startIdx > 0 ? steps.slice(startIdx) : steps;
 
   // 잘린(truncated_fields) 스텝이 있을 때만 transcript_full.jsonl을 1회 파싱해 복원
   const needFullMap = sliced.some(
@@ -1308,6 +1335,8 @@ function readSessionMessages(convId, limit = 150) {
   return {
     convId,
     totalSteps: steps.length,
+    totalChatCount,
+    hasMore: startIdx > 0,
     returnedCount: messages.length,
     sessionUsage,
     messages
@@ -1658,6 +1687,7 @@ module.exports = {
   accumulateDailyTokens,
   extractPromptSummaryAndRaw,
   matchRoleFromList,
+  detectAgentRole,
   resolveHandoverRuleRef,
   writeHandoverMarkdownFile,
   isValidConvId,

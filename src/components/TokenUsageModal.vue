@@ -27,10 +27,16 @@
             </button>
           </div>
 
-          <label class="toggle-check">
-            <input v-model="includeArchived" type="checkbox" />
-            <span>보관됨 세션 포함</span>
-          </label>
+          <div class="toggle-group">
+            <label class="toggle-check" title="현재 창의 WORKSPACE 경로에 해당하는 세션만 집계합니다">
+              <input v-model="currentWorkspaceOnly" type="checkbox" />
+              <span>현재 경로만</span>
+            </label>
+            <label class="toggle-check">
+              <input v-model="includeArchived" type="checkbox" />
+              <span>보관됨 세션 포함</span>
+            </label>
+          </div>
         </div>
 
         <!-- 전체 요약 카드 -->
@@ -161,6 +167,7 @@ const props = defineProps({
 
 const emit = defineEmits(['action']);
 const includeArchived = ref(true);
+const currentWorkspaceOnly = ref(false);
 const selectedPeriod = ref('all');
 
 const PERIOD_DEFS = [
@@ -229,9 +236,27 @@ function getUsageForPeriod(session, periodId) {
     : { inputTokens: 0, cacheReadTokens: 0, outputTokens: 0, reasoningTokens: 0, totalTokens: 0 };
 }
 
+function normalizeWsKey(rawPath) {
+  return String(rawPath || '').trim().replace(/[\\/]+$/, '').replace(/\\/g, '/').toLowerCase();
+}
+
+function isSameOrChildWorkspace(sessionWs, targetWs) {
+  const baseKey = normalizeWsKey(targetWs);
+  if (!baseKey) return true;
+  const sKey = normalizeWsKey(sessionWs);
+  if (!sKey) return false;
+  return sKey === baseKey || sKey.startsWith(`${baseKey}/`);
+}
+
 const baseSessions = computed(() => {
-  const list = Array.isArray(props.tokenData.sessions) ? props.tokenData.sessions : [];
-  return includeArchived.value ? list : list.filter(s => !s.archived);
+  let list = Array.isArray(props.tokenData.sessions) ? props.tokenData.sessions : [];
+  if (!includeArchived.value) {
+    list = list.filter(s => !s.archived);
+  }
+  if (currentWorkspaceOnly.value && props.tokenData && props.tokenData.targetWorkspace) {
+    list = list.filter(s => isSameOrChildWorkspace(s.workspacePath, props.tokenData.targetWorkspace));
+  }
+  return list;
 });
 
 const periodTabs = computed(() =>
@@ -424,6 +449,13 @@ function closeModal() {
   }
 }
 
+.toggle-group {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
 .summary-grid {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -431,7 +463,14 @@ function closeModal() {
 }
 
 @media (max-width: 720px) {
-  .summary-grid {
+  .toggle-group {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.summary-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }

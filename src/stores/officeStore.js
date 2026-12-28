@@ -78,8 +78,12 @@ export const useOfficeStore = defineStore('office', () => {
   const packets = ref([]);
 
   const activeSessionMessages = ref([]);
+  const activeSessionHasMore = ref(false);
+  const activeSessionTotalCount = ref(0);
   const activeSessionUsage = ref(null);
   const messagesLoading = ref(false);
+  const DEFAULT_MESSAGE_FETCH_LIMIT = 60;
+  let currentMessageFetchLimit = DEFAULT_MESSAGE_FETCH_LIMIT;
   const streamingResponseByAgent = ref({});
   const lastSentPromptByAgent = ref({});
   const abortedTurnByAgent = ref({});
@@ -668,21 +672,32 @@ export const useOfficeStore = defineStore('office', () => {
    * @author Jangsung
    * @param {String} convId
    */
-  async function loadSessionMessages(convId) {
+  async function loadSessionMessages(convId, limitOverride = null) {
     if (!convId) {
       activeSessionMessages.value = [];
+      activeSessionHasMore.value = false;
+      activeSessionTotalCount.value = 0;
       activeSessionUsage.value = null;
+      currentMessageFetchLimit = DEFAULT_MESSAGE_FETCH_LIMIT;
       return;
     }
+    const reqLimit = limitOverride !== null
+      ? Math.max(DEFAULT_MESSAGE_FETCH_LIMIT, Number(limitOverride) || DEFAULT_MESSAGE_FETCH_LIMIT)
+      : DEFAULT_MESSAGE_FETCH_LIMIT;
+    currentMessageFetchLimit = reqLimit;
     messagesLoading.value = true;
     try {
-      const res = await fetch(`/api/sessions/${encodeURIComponent(convId)}/messages`);
+      const res = await fetch(`/api/sessions/${encodeURIComponent(convId)}/messages?limit=${reqLimit}`);
       const data = await readJsonResponse(res, '세션 메시지 조회');
       if (res.ok && data.ok) {
         activeSessionMessages.value = data.messages || [];
+        activeSessionHasMore.value = Boolean(data.hasMore);
+        activeSessionTotalCount.value = Number(data.totalChatCount || (data.messages ? data.messages.length : 0));
         activeSessionUsage.value = data.sessionUsage || null;
       } else {
         activeSessionMessages.value = [];
+        activeSessionHasMore.value = false;
+        activeSessionTotalCount.value = 0;
         activeSessionUsage.value = null;
       }
     } catch (e) {
@@ -874,6 +889,14 @@ export const useOfficeStore = defineStore('office', () => {
         const convId = (payload && payload.convId)
           || (selectedAgent.value && selectedAgent.value.convId);
         await loadSessionMessages(convId);
+        break;
+      }
+      case 'LOAD_MORE_MESSAGES': {
+        const convId = (payload && payload.convId)
+          || (selectedAgent.value && selectedAgent.value.convId);
+        if (!convId) break;
+        const nextLimit = (payload && payload.all) ? 5000 : (currentMessageFetchLimit + 60);
+        await loadSessionMessages(convId, nextLimit);
         break;
       }
       case 'REFRESH_MODELS': {
@@ -1254,6 +1277,8 @@ export const useOfficeStore = defineStore('office', () => {
     packets,
     pipelineStats,
     activeSessionMessages,
+    activeSessionHasMore,
+    activeSessionTotalCount,
     activeSessionUsage,
     messagesLoading,
     activeStream,

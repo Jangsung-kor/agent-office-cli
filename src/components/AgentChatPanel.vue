@@ -85,6 +85,8 @@
       class="terminal-scroll"
       :style="{ fontSize: `${chatFontSize}px` }"
       @scroll="onScrollContainer"
+      @wheel.passive="onUserWheel"
+      @touchmove.passive="onUserTouchMove"
       @click="onMarkdownClick"
     >
       <div v-if="!panelData.agent.convId && !panelData.activeStream" class="empty-guide">
@@ -96,16 +98,26 @@
       </div>
 
       <!-- 이전 대화 청크 분할 로드 바 (스크롤 과도 축소 방지) -->
-      <div v-if="hiddenChatCount > 0" class="chat-chunk-bar">
+      <div v-if="totalHiddenCount > 0" class="chat-chunk-bar">
         <span class="chunk-info mono">
-          최근 {{ visibleChatMessages.length }}개 표시 중 · 이전 {{ hiddenChatCount }}개 숨김
+          최근 {{ visibleChatMessages.length }}개 표시 중 · 이전 대화 {{ totalHiddenCount }}개 남음
         </span>
         <div class="chunk-actions">
-          <button type="button" class="inline-toggle-btn" @click="loadMoreChatMessages">
-            이전 대화 {{ Math.min(CHAT_CHUNK_SIZE, hiddenChatCount) }}개 더 보기
+          <button
+            type="button"
+            class="inline-toggle-btn"
+            :disabled="panelData.messagesLoading"
+            @click="loadMoreChatMessages"
+          >
+            {{ panelData.messagesLoading ? '불러오는 중...' : `이전 대화 ${Math.min(CHAT_CHUNK_SIZE, totalHiddenCount)}개 더 보기` }}
           </button>
-          <button type="button" class="inline-toggle-btn" @click="showAllChatMessages">
-            전체 보기 ({{ chatMessages.length }})
+          <button
+            type="button"
+            class="inline-toggle-btn"
+            :disabled="panelData.messagesLoading"
+            @click="showAllChatMessages"
+          >
+            전체 보기 ({{ totalChatMessageCount }})
           </button>
         </div>
       </div>
@@ -500,7 +512,16 @@ const hiddenChatCount = computed(() =>
   Math.max(0, chatMessages.value.length - visibleChatMessages.value.length)
 );
 
-function preserveScrollOnPrepend(updateFn) {
+const totalChatMessageCount = computed(() => {
+  const srvTotal = Number((props.panelData && props.panelData.messagesTotalCount) || 0);
+  return Math.max(chatMessages.value.length, srvTotal);
+});
+
+const totalHiddenCount = computed(() =>
+  Math.max(0, totalChatMessageCount.value - visibleChatMessages.value.length)
+);
+
+function revealPrependedChunk(updateFn) {
   const el = chatScrollRef.value;
   const prevHeight = el ? el.scrollHeight : 0;
   const prevTop = el ? el.scrollTop : 0;
@@ -511,20 +532,47 @@ function preserveScrollOnPrepend(updateFn) {
     if (!target) return;
     const diff = target.scrollHeight - prevHeight;
     if (diff > 0) {
-      target.scrollTop = prevTop + diff;
+      // 새로 추가된 과거 대화가 화면 위쪽 밖으로 숨지 않도록 약 0.7화면 위로 올려 즉시 노출
+      const revealOffset = Math.floor(target.clientHeight * 0.72);
+      target.scrollTop = Math.max(0, prevTop + diff - revealOffset);
     }
   });
 }
 
-function loadMoreChatMessages() {
-  preserveScrollOnPrepend(() => {
-    visibleChatLimit.value += CHAT_CHUNK_SIZE;
-  });
+async function loadMoreChatMessages() {
+  const convId = (props.panelData && props.panelData.agent && props.panelData.agent.convId) || '';
+  const hasMoreOnServer = Boolean(props.panelData && props.panelData.messagesHasMore);
+
+  if (hiddenChatCount.value > 0) {
+    revealPrependedChunk(() => {
+      visibleChatLimit.value += CHAT_CHUNK_SIZE;
+    });
+    // 버퍼 여유가 24개 미만으로 줄면 서버에서 다음 청크를 미리 확보
+    if (hasMoreOnServer && hiddenChatCount.value < CHAT_CHUNK_SIZE * 2 && convId) {
+      emitAction('LOAD_MORE_MESSAGES', { convId });
+    }
+    return;
+  }
+
+  if (hasMoreOnServer && convId) {
+    await new Promise(resolve => {
+      emitAction('LOAD_MORE_MESSAGES', { convId });
+      setTimeout(resolve, 120);
+    });
+    revealPrependedChunk(() => {
+      visibleChatLimit.value += CHAT_CHUNK_SIZE;
+    });
+  }
 }
 
 function showAllChatMessages() {
-  preserveScrollOnPrepend(() => {
-    visibleChatLimit.value = Math.max(CHAT_CHUNK_SIZE, chatMessages.value.length);
+  const convId = (props.panelData && props.panelData.agent && props.panelData.agent.convId) || '';
+  const hasMoreOnServer = Boolean(props.panelData && props.panelData.messagesHasMore);
+  if (hasMoreOnServer && convId) {
+    emitAction('LOAD_MORE_MESSAGES', { convId, all: true });
+  }
+  revealPrependedChunk(() => {
+    visibleChatLimit.value = Math.max(CHAT_CHUNK_SIZE, totalChatMessageCount.value);
   });
 }
 
@@ -782,18 +830,38 @@ async function onMarkdownClick(ev) {
   emitAction('OPEN_FILE_PREVIEW', { path: href, convId });
 }
 
-function onScrollContainer() {
+function onUserWheel(ev) {
+  if (ev && ev.deltaY < 0) {
+    isPinnedToBottom.value = false;
+  }
+}
+
+function onUserTouchMove() {
   const el = chatScrollRef.value;
   if (!el) return;
   const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
-  isPinnedToBottom.value = distanceFromBottom <= 36;
+  if (distanceFromBottom > 8) {
+    isPinnedToBottom.value = false;
+  }
+}
+
+function onScrollContainer() {
+  const el = chatScrollRef.value;
+  if (!el) return;
+  // 로딩/빈 상태 전환 중 scrollHeight가 줄어드는 순간에는 고정 상태를 덮어쓰지 않음
+  if (el.scrollHeight <= el.clientHeight + 4) return;
+  const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+  isPinnedToBottom.value = distanceFromBottom <= 8;
 }
 
 function scrollToBottom(force = false) {
+  if (force) {
+    isPinnedToBottom.value = true;
+  }
   nextTick(() => {
     if (activeTab.value === 'raw') {
       if (rawTabRef.value && typeof rawTabRef.value.scrollToBottom === 'function') {
-        rawTabRef.value.scrollToBottom();
+        rawTabRef.value.scrollToBottom(force);
       }
       return;
     }
@@ -806,22 +874,43 @@ function scrollToBottom(force = false) {
 }
 
 watch(
-  () => [
-    props.panelData.agent.id,
-    props.panelData.messages.length,
-    props.panelData.activeStream && props.panelData.activeStream.text,
-    props.panelData.rawStreamLogs.length
+  [
+    () => props.panelData.messages.length,
+    () => props.panelData.activeStream && props.panelData.activeStream.text
   ],
   () => {
-    scrollToBottom(false);
+    if (activeTab.value === 'chat') {
+      scrollToBottom(false);
+    }
   }
 );
 
 watch(
-  () => [props.panelData.agent.id, props.panelData.agent.convId],
+  [
+    () => props.panelData.rawStreamLogs.length,
+    () => props.panelData.messages.length
+  ],
   () => {
+    if (activeTab.value === 'raw') {
+      scrollToBottom(false);
+    }
+  }
+);
+
+watch(
+  [
+    () => props.panelData.agent.id,
+    () => props.panelData.agent.convId
+  ],
+  ([nextId, nextConv], [prevId, prevConv]) => {
+    const agentChanged = nextId !== prevId;
+    const switchedExistingSession = Boolean(prevConv && nextConv && prevConv !== nextConv);
+    if (!agentChanged && !switchedExistingSession) return;
     visibleChatLimit.value = CHAT_CHUNK_SIZE;
     isPinnedToBottom.value = true;
+    if (rawTabRef.value && typeof rawTabRef.value.scrollToBottom === 'function') {
+      rawTabRef.value.scrollToBottom(true);
+    }
     scrollToBottom(true);
   }
 );
@@ -1008,6 +1097,7 @@ onUnmounted(() => {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
+  overflow-anchor: none;
   padding: 12px 14px 20px;
   font-family: $font-mono;
   font-size: 13px;

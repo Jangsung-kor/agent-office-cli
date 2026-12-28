@@ -401,6 +401,8 @@ const chatPanelData = computed(() => ({
   agent: currentAgent.value,
   agents: store.officeAgents.filter(a => !a.isDynamicWorker),
   messages: store.activeSessionMessages,
+  messagesHasMore: store.activeSessionHasMore,
+  messagesTotalCount: store.activeSessionTotalCount,
   sessionUsage: store.activeSessionUsage,
   messagesLoading: store.messagesLoading,
   activeStream: store.activeStream,
@@ -476,6 +478,7 @@ const rosterData = computed(() => ({
 const tokenModalData = computed(() => ({
   providerId: store.activeProvider,
   providerLabel: (store.providerCapabilities && store.providerCapabilities.label) || 'CLI',
+  targetWorkspace: store.targetWorkspace,
   tokenSummary: store.tokenSummary,
   sessions: store.sessions,
   agents: store.agents

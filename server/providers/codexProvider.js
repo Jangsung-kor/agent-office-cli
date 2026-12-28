@@ -618,21 +618,38 @@ function analyzeCodexSessionActivity(convId, stat, headText, tailText, manualMap
   collectSynthetic(headItems, syntheticHead);
   collectSynthetic(tailItems, syntheticTail);
 
+  const convMeta = historyIndex && historyIndex.byConvId ? historyIndex.byConvId.get(convId) : null;
+  let resolvedWorkspacePath = convMeta ? convMeta.workspacePath : null;
+  if (!resolvedWorkspacePath && filePath) {
+    const hdr = readCodexSessionHeader(filePath, path.basename(filePath));
+    if (hdr && hdr.cwd) {
+      try {
+        resolvedWorkspacePath = path.resolve(hdr.cwd);
+      } catch (_) {
+        resolvedWorkspacePath = hdr.cwd;
+      }
+    }
+  }
+  const effectiveWsKey = (convMeta && convMeta.workspaceKey)
+    || (resolvedWorkspacePath ? normalizeFsPathKey(resolvedWorkspacePath) : '');
+
   let role = null;
   if (manualMapping && manualMapping[convId]) {
     role = manualMapping[convId] === 'NONE' ? null : manualMapping[convId];
   } else {
     const activeList = Array.isArray(activeAgents) ? activeAgents : [];
-    const convMeta = historyIndex && historyIndex.byConvId ? historyIndex.byConvId.get(convId) : null;
-    if (convMeta && convMeta.workspaceKey) {
-      const wsMatches = activeList.filter(a => a && a.workspaceKey && a.workspaceKey === convMeta.workspaceKey);
+    if (effectiveWsKey) {
+      const wsMatches = activeList.filter(a => a && a.workspaceKey && a.workspaceKey === effectiveWsKey);
       if (wsMatches.length === 1) {
         role = wsMatches[0].id;
       } else if (wsMatches.length > 1) {
         role = matchRoleFromList(syntheticHead, syntheticTail, wsMatches) || wsMatches[0].id;
       }
-    }
-    if (!role) {
+      const hasWorkspaceScopedAgents = activeList.some(a => a && a.workspaceKey && a.source !== 'preset');
+      if (!role && !(hasWorkspaceScopedAgents && wsMatches.length === 0)) {
+        role = matchRoleFromList(syntheticHead, syntheticTail, activeList);
+      }
+    } else {
       role = matchRoleFromList(syntheticHead, syntheticTail, activeList);
     }
   }
@@ -640,7 +657,6 @@ function analyzeCodexSessionActivity(convId, stat, headText, tailText, manualMap
   const now = Date.now();
   const ageSec = Math.max(0, (now - stat.mtimeMs) / 1000);
   const fileSizeMB = Number((stat.size / (1024 * 1024)).toFixed(2));
-  const convMeta = historyIndex && historyIndex.byConvId ? historyIndex.byConvId.get(convId) : null;
   const titleMeta = titles ? titles.get(convId) : null;
 
   let lastUserText = '';
@@ -749,18 +765,6 @@ function analyzeCodexSessionActivity(convId, stat, headText, tailText, manualMap
   tokenUsage.startedAtIso = startedAtIso;
   tokenUsage.lastActiveIso = lastActiveIso;
   tokenUsage.durationMs = durationMs;
-
-  let resolvedWorkspacePath = convMeta ? convMeta.workspacePath : null;
-  if (!resolvedWorkspacePath && filePath) {
-    const hdr = readCodexSessionHeader(filePath, path.basename(filePath));
-    if (hdr && hdr.cwd) {
-      try {
-        resolvedWorkspacePath = path.resolve(hdr.cwd);
-      } catch (_) {
-        resolvedWorkspacePath = hdr.cwd;
-      }
-    }
-  }
 
   return {
     convId,
@@ -965,11 +969,29 @@ function readSessionMessages(convId, limit = 150) {
     }
   }
 
-  const safeLimit = Math.max(1, Math.min(500, Number(limit) || 150));
-  const sliced = messages.length > safeLimit ? messages.slice(messages.length - safeLimit) : messages;
+  const safeLimit = Math.max(1, Math.min(5000, Number(limit) || 150));
+  const isChatMsg = m => Boolean(m && (m.role === 'user' || Boolean(m.content)));
+  let totalChatCount = 0;
+  for (let i = 0; i < messages.length; i++) {
+    if (isChatMsg(messages[i])) totalChatCount += 1;
+  }
+  let startIdx = 0;
+  let counted = 0;
+  for (let i = messages.length - 1; i >= 0; i--) {
+    if (isChatMsg(messages[i])) {
+      counted += 1;
+      if (counted >= safeLimit) {
+        startIdx = i;
+        break;
+      }
+    }
+  }
+  const sliced = startIdx > 0 ? messages.slice(startIdx) : messages;
   return {
     convId,
     totalSteps: messages.length,
+    totalChatCount,
+    hasMore: startIdx > 0,
     returnedCount: sliced.length,
     sessionUsage,
     messages: sliced

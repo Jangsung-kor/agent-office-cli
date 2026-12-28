@@ -3,6 +3,9 @@
     ref="rawScrollRef"
     class="terminal-scroll raw-console"
     :style="{ fontSize: `${Math.max(11, logData.fontSize - 1)}px` }"
+    @scroll="onScrollContainer"
+    @wheel.passive="onUserWheel"
+    @touchmove.passive="onUserTouchMove"
   >
     <div class="log-section-head">도구 호출 이력 ({{ logData.totalToolCallCount }})</div>
     <div v-if="logData.toolHistoryEntries.length === 0" class="c-muted">
@@ -50,6 +53,7 @@ defineProps({
 });
 
 const rawScrollRef = ref(null);
+const isPinnedToBottom = ref(true);
 
 function formatClock(iso) {
   if (!iso) return '';
@@ -68,9 +72,35 @@ function formatClock(iso) {
   }
 }
 
-function scrollToBottom() {
+function onUserWheel(ev) {
+  if (ev && ev.deltaY < 0) {
+    isPinnedToBottom.value = false;
+  }
+}
+
+function onUserTouchMove() {
   const el = rawScrollRef.value;
-  if (el) {
+  if (!el) return;
+  const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+  if (distanceFromBottom > 8) {
+    isPinnedToBottom.value = false;
+  }
+}
+
+function onScrollContainer() {
+  const el = rawScrollRef.value;
+  if (!el) return;
+  if (el.scrollHeight <= el.clientHeight + 4) return;
+  const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+  isPinnedToBottom.value = distanceFromBottom <= 8;
+}
+
+function scrollToBottom(force = false) {
+  if (force) {
+    isPinnedToBottom.value = true;
+  }
+  const el = rawScrollRef.value;
+  if (el && (force || isPinnedToBottom.value)) {
     el.scrollTop = el.scrollHeight;
   }
 }
