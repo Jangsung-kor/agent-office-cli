@@ -179,7 +179,49 @@ function getStateFile(providerId = activeProviderId) {
     : path.join(DATA_DIR, `office_state.${providerId}.json`);
 }
 
-const migratedSessionMetaProviders = new Set();
+/**
+ * JSON 파일을 엄격하게 읽어 파싱 실패 시 빈 객체 폴백으로 덮어쓰는 사고를 방지
+ * @author Jangsung
+ * @param {String} filePath
+ * @return {{ ok: Boolean, data: Object|null }}
+ */
+function readJsonStrict(filePath) {
+  if (!fs.existsSync(filePath)) return { ok: true, data: {} };
+  try {
+    const raw = fs.readFileSync(filePath, 'utf8');
+    if (!raw || !raw.trim()) return { ok: false, data: null };
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return { ok: false, data: null };
+    }
+    return { ok: true, data: parsed };
+  } catch (_) {
+    return { ok: false, data: null };
+  }
+}
+
+/**
+ * 임시 파일에 기록한 뒤 renameSync로 교체해 다중 프로세스 동시 읽기 시 파일 비움(truncate) 방지
+ * @author Jangsung
+ * @param {String} filePath
+ * @param {Object} data
+ */
+function writeJsonAtomic(filePath, data) {
+  const suffix = `${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2, 6)}`;
+  const tmpFile = `${filePath}.tmp.${suffix}`;
+  fs.writeFileSync(tmpFile, JSON.stringify(data, null, 2), 'utf8');
+  let lastErr = null;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      fs.renameSync(tmpFile, filePath);
+      return;
+    } catch (err) {
+      lastErr = err;
+    }
+  }
+  try { fs.unlinkSync(tmpFile); } catch (_) {}
+  if (lastErr) throw lastErr;
+}
 
 /**
  * 프로바이더별 세션 정리/보관/별칭/에이전트명 메타 파일 경로 조회 (모든 창 공용: PROJECT_ROOT)
@@ -191,52 +233,29 @@ function getSessionMetaFile(providerId = activeProviderId) {
   const fileName = providerId === 'antigravity'
     ? 'office_sessions_meta.json'
     : `office_sessions_meta.${providerId}.json`;
-  const sharedFile = path.join(PROJECT_ROOT, fileName);
+  return path.join(PROJECT_ROOT, fileName);
+}
 
-  // 기존 독립 창(.office-profiles/*)에 저장되어 있던 세션 별칭을 프로세스당 1회 공용 파일로 흡수
-  if (!migratedSessionMetaProviders.has(providerId)) {
-    migratedSessionMetaProviders.add(providerId);
-    const profilesRoot = path.join(PROJECT_ROOT, '.office-profiles');
-    if (fs.existsSync(profilesRoot)) {
-      try {
-        const merged = readJsonSafe(sharedFile, {});
-        let changed = false;
-        const dirs = fs.readdirSync(profilesRoot, { withFileTypes: true });
-        for (let i = 0; i < dirs.length; i++) {
-          if (!dirs[i].isDirectory()) continue;
-          const legacyFile = path.join(profilesRoot, dirs[i].name, fileName);
-          if (!fs.existsSync(legacyFile)) continue;
-          const legacyMap = readJsonSafe(legacyFile, {});
-          for (const [cid, entry] of Object.entries(legacyMap)) {
-            if (!cid || !entry || typeof entry !== 'object') continue;
-            const cur = merged[cid];
-            if (!cur) {
-              merged[cid] = entry;
-              changed = true;
-            } else {
-              const curAlias = typeof cur.alias === 'string' ? cur.alias.trim() : '';
-              const legAlias = typeof entry.alias === 'string' ? entry.alias.trim() : '';
-              const nextAlias = curAlias || legAlias;
-              const nextAgentLabel = cur.agentLabel || entry.agentLabel || '';
-              if (nextAlias !== (cur.alias || '') || nextAgentLabel !== (cur.agentLabel || '')) {
-                merged[cid] = {
-                  ...cur,
-                  ...(nextAlias ? { alias: nextAlias } : {}),
-                  ...(nextAgentLabel ? { agentLabel: nextAgentLabel } : {})
-                };
-                changed = true;
-              }
-            }
-          }
-        }
-        if (changed) {
-          fs.writeFileSync(sharedFile, JSON.stringify(merged, null, 2), 'utf8');
-        }
-      } catch (_) {}
-    }
+/**
+ * 공용 세션 메타 파일을 쓰기 직전 최신 상태로 재조회·병합 후 원자적으로 저장
+ * @author Jangsung
+ * @param {String} providerId
+ * @param {Function} mutator
+ * @return {{ ok: Boolean, meta: Object|null }}
+ */
+function updateSessionMetaSafe(providerId, mutator) {
+  const metaFile = getSessionMetaFile(providerId);
+  const readRes = readJsonStrict(metaFile);
+  if (!readRes.ok || !readRes.data) {
+    return { ok: false, meta: null };
   }
-
-  return sharedFile;
+  const metaMap = readRes.data;
+  const changed = mutator(metaMap);
+  if (changed === false) {
+    return { ok: true, meta: metaMap };
+  }
+  writeJsonAtomic(metaFile, metaMap);
+  return { ok: true, meta: metaMap };
 }
 
 /**
@@ -251,18 +270,18 @@ function saveSessionAgentLabel(providerId, convId, agentLabel) {
   const cleanLabel = typeof agentLabel === 'string' ? agentLabel.trim().slice(0, 60) : '';
   if (!cleanConv || !cleanLabel || cleanLabel.startsWith('task_') || !isValidConvId(cleanConv)) return;
   try {
-    const metaFile = getSessionMetaFile(providerId);
-    const metaMap = readJsonSafe(metaFile, {});
-    const prev = metaMap[cleanConv] || {};
-    if (prev.agentLabel === cleanLabel) return;
-    metaMap[cleanConv] = {
-      alias: typeof prev.alias === 'string' ? prev.alias : '',
-      archived: Boolean(prev.archived),
-      archivedAt: prev.archivedAt || null,
-      agentLabel: cleanLabel,
-      updatedAt: prev.updatedAt || new Date().toISOString()
-    };
-    fs.writeFileSync(metaFile, JSON.stringify(metaMap, null, 2), 'utf8');
+    updateSessionMetaSafe(providerId, (metaMap) => {
+      const prev = metaMap[cleanConv] || {};
+      if (prev.agentLabel === cleanLabel) return false;
+      metaMap[cleanConv] = {
+        alias: typeof prev.alias === 'string' ? prev.alias : '',
+        archived: Boolean(prev.archived),
+        archivedAt: prev.archivedAt || null,
+        agentLabel: cleanLabel,
+        updatedAt: prev.updatedAt || new Date().toISOString()
+      };
+      return true;
+    });
   } catch (_) {}
 }
 
@@ -844,10 +863,6 @@ function buildSnapshot(providerId = activeProviderId) {
     if (saved) {
       if (saved.shelfName) return saved.shelfName;
       if (saved.shelfId && rosterNameById.has(saved.shelfId)) return rosterNameById.get(saved.shelfId);
-      if (saved.title && !String(saved.title).startsWith('task_')) return saved.title;
-    }
-    if (boundTaskDesk && boundTaskDesk.title && !String(boundTaskDesk.title).startsWith('task_')) {
-      return boundTaskDesk.title;
     }
     const ag = s.role && agentMap[s.role] ? agentMap[s.role] : null;
     if (ag && ag.shelfName) return ag.shelfName;
@@ -869,7 +884,7 @@ function buildSnapshot(providerId = activeProviderId) {
     return '';
   };
 
-  let metaLabelsUpdated = false;
+  const pendingLabelUpdates = new Map();
   const sessionList = detectedSessions.slice(0, 80).map(s => {
     const meta = sessionMetaMap[s.convId] || {};
     const rJob = runningByConvId.get(s.convId) || null;
@@ -879,20 +894,15 @@ function buildSnapshot(providerId = activeProviderId) {
     const durationMs = Number(s.durationMs || u.durationMs || 0);
     const boundTaskDesk = taskDeskByConvId.get(s.convId) || null;
 
-    // 현재 창에서 서재/에이전트명이 확인된 세션은 공용 메타에 백필해 다른 창에서도 동일하게 표시
+    // 현재 창에서 서재/에이전트명이 확인된 세션만 공용 메타에 안전 백필 (임시 탭/프롬프트 요약 제외)
     const localLabel = resolveLocalDeskAgentLabel(s, boundTaskDesk);
     if (localLabel && meta.agentLabel !== localLabel && isValidConvId(s.convId)) {
-      sessionMetaMap[s.convId] = {
-        alias: typeof meta.alias === 'string' ? meta.alias : '',
-        archived: Boolean(meta.archived),
-        archivedAt: meta.archivedAt || null,
-        agentLabel: localLabel,
-        updatedAt: meta.updatedAt || new Date().toISOString()
-      };
-      metaLabelsUpdated = true;
+      pendingLabelUpdates.set(s.convId, localLabel);
     }
 
-    const effectiveMeta = sessionMetaMap[s.convId] || meta;
+    const effectiveMeta = localLabel && meta.agentLabel !== localLabel
+      ? { ...meta, agentLabel: localLabel }
+      : meta;
     const roleLabel = resolveSessionRoleLabel(s, boundTaskDesk, effectiveMeta);
     return {
       convId: s.convId,
@@ -929,9 +939,24 @@ function buildSnapshot(providerId = activeProviderId) {
     };
   });
 
-  if (metaLabelsUpdated) {
+  if (pendingLabelUpdates.size > 0) {
     try {
-      fs.writeFileSync(getSessionMetaFile(provider.id), JSON.stringify(sessionMetaMap, null, 2), 'utf8');
+      updateSessionMetaSafe(provider.id, (freshMap) => {
+        let changed = false;
+        for (const [cid, label] of pendingLabelUpdates.entries()) {
+          const prev = freshMap[cid] || {};
+          if (prev.agentLabel === label) continue;
+          freshMap[cid] = {
+            alias: typeof prev.alias === 'string' ? prev.alias : '',
+            archived: Boolean(prev.archived),
+            archivedAt: prev.archivedAt || null,
+            agentLabel: label,
+            updatedAt: prev.updatedAt || new Date().toISOString()
+          };
+          changed = true;
+        }
+        return changed;
+      });
     } catch (_) {}
   }
 
@@ -1206,9 +1231,7 @@ function terminateSessionByConvId(provider, runtime, convId, fallbackAgentId = n
  */
 function deleteSessionsByIds(provider, runtime, convIds) {
   const mappingFile = getMappingFile(provider.id);
-  const metaFile = getSessionMetaFile(provider.id);
   const mapping = readJsonSafe(mappingFile, {});
-  const metaMap = readJsonSafe(metaFile, {});
   const deletedIds = [];
 
   for (const rawId of convIds) {
@@ -1221,15 +1244,23 @@ function deleteSessionsByIds(provider, runtime, convIds) {
       provider.deleteSession(convId);
     }
     delete mapping[convId];
-    delete metaMap[convId];
     runtime.sessionCache.delete(convId);
     runtime.abortedSessions.delete(convId);
     deletedIds.push(convId);
   }
 
   fs.writeFileSync(mappingFile, JSON.stringify(mapping, null, 2), 'utf8');
-  fs.writeFileSync(metaFile, JSON.stringify(metaMap, null, 2), 'utf8');
   if (deletedIds.length > 0) {
+    updateSessionMetaSafe(provider.id, (metaMap) => {
+      let changed = false;
+      for (let i = 0; i < deletedIds.length; i++) {
+        if (Object.prototype.hasOwnProperty.call(metaMap, deletedIds[i])) {
+          delete metaMap[deletedIds[i]];
+          changed = true;
+        }
+      }
+      return changed;
+    });
     clearTaskDesksByConvIds(getTasksFile(DATA_DIR, provider.id), deletedIds);
   }
   return deletedIds;
@@ -1364,9 +1395,7 @@ const server = http.createServer(async (req, res) => {
     try {
       const body = await readRequestBody(req);
       const provider = getActiveProvider();
-      const metaFile = getSessionMetaFile(provider.id);
       const mappingFile = getMappingFile(provider.id);
-      const metaMap = readJsonSafe(metaFile, {});
       const mapping = readJsonSafe(mappingFile, {});
       let mappingChanged = false;
 
@@ -1377,38 +1406,49 @@ const server = http.createServer(async (req, res) => {
         throw new Error('대상 convId가 지정되지 않았습니다.');
       }
 
-      const nowIso = new Date().toISOString();
-      const archivedConvIds = [];
+      const cleanIds = [];
       for (const rawId of targetIds) {
         const cid = typeof rawId === 'string' ? rawId.trim() : '';
         if (!isValidConvId(cid)) {
           throw new Error('유효하지 않은 convId 형식입니다: ' + cid);
         }
-        const prev = metaMap[cid] || {};
-        const nextAgentLabel = body.agentLabel !== undefined
-          ? String(body.agentLabel || '').trim().slice(0, 60)
-          : (prev.agentLabel || '');
-        const next = {
-          alias: body.alias !== undefined ? String(body.alias || '').trim().slice(0, 60) : (prev.alias || ''),
-          archived: body.archived !== undefined ? Boolean(body.archived) : Boolean(prev.archived),
-          archivedAt: body.archived !== undefined
-            ? (body.archived ? nowIso : null)
-            : (prev.archivedAt || null),
-          ...(nextAgentLabel ? { agentLabel: nextAgentLabel } : {}),
-          updatedAt: nowIso
-        };
-        metaMap[cid] = next;
-
-        if (next.archived) {
-          archivedConvIds.push(cid);
-          if (mapping[cid]) {
-            delete mapping[cid];
-            mappingChanged = true;
-          }
-        }
+        cleanIds.push(cid);
       }
 
-      fs.writeFileSync(metaFile, JSON.stringify(metaMap, null, 2), 'utf8');
+      const nowIso = new Date().toISOString();
+      const archivedConvIds = [];
+      const updateRes = updateSessionMetaSafe(provider.id, (metaMap) => {
+        for (let i = 0; i < cleanIds.length; i++) {
+          const cid = cleanIds[i];
+          const prev = metaMap[cid] || {};
+          const nextAgentLabel = body.agentLabel !== undefined
+            ? String(body.agentLabel || '').trim().slice(0, 60)
+            : (prev.agentLabel || '');
+          const next = {
+            alias: body.alias !== undefined ? String(body.alias || '').trim().slice(0, 60) : (prev.alias || ''),
+            archived: body.archived !== undefined ? Boolean(body.archived) : Boolean(prev.archived),
+            archivedAt: body.archived !== undefined
+              ? (body.archived ? nowIso : null)
+              : (prev.archivedAt || null),
+            ...(nextAgentLabel ? { agentLabel: nextAgentLabel } : {}),
+            updatedAt: nowIso
+          };
+          metaMap[cid] = next;
+
+          if (next.archived) {
+            archivedConvIds.push(cid);
+            if (mapping[cid]) {
+              delete mapping[cid];
+              mappingChanged = true;
+            }
+          }
+        }
+        return true;
+      });
+      if (!updateRes.ok) {
+        throw new Error('세션 메타 파일이 일시적으로 잠겨 있거나 손상되어 저장할 수 없습니다. 잠시 후 다시 시도해 주세요.');
+      }
+
       if (mappingChanged) {
         fs.writeFileSync(mappingFile, JSON.stringify(mapping, null, 2), 'utf8');
       }
@@ -1416,7 +1456,7 @@ const server = http.createServer(async (req, res) => {
         clearTaskDesksByConvIds(getTasksFile(DATA_DIR, provider.id), archivedConvIds);
       }
       broadcastSnapshot();
-      sendJson(res, 200, { ok: true, providerId: provider.id, meta: metaMap });
+      sendJson(res, 200, { ok: true, providerId: provider.id, meta: updateRes.meta });
     } catch (e) {
       sendJson(res, 400, { ok: false, error: e.message });
     }
@@ -1888,6 +1928,7 @@ const server = http.createServer(async (req, res) => {
     getWorkspaceRoster: () => workspaceRoster,
     getMappingFile,
     getSessionMetaFile,
+    updateSessionMetaSafe,
     syncAbortedExplicitState,
     broadcastSseEvent,
     broadcastSnapshot,

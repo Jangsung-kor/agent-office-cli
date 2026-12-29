@@ -1,7 +1,7 @@
 # agent-office-cli 작업 인수인계서 (HANDOVER)
 
 - **최종 갱신일**: 2026-12-29
-- **최신 반영**: 대화창 스크롤·이전 대화 청크 로딩 수정 · 다중 창 토큰 모달 세션명/에이전트명 공유 및 `현재 경로만` 필터
+- **최신 반영**: 공용 `office_sessions_meta*.json` 원자적 쓰기·병합 보호 · 대화창 스크롤·이전 대화 청크 로딩 수정 · 다중 창 토큰 모달 정합성
 - **프로젝트**: `agent-office-cli` (Vue 3 + Vite 4 + Node.js HTTP/SSE Bridge)
 - **관련 문서**: [AGENTS.md](./AGENTS.md) · [SPEC.md](./SPEC.md) · [GUIDE.md](./GUIDE.md) · [docs/roadmap/README.md](./docs/roadmap/README.md)
 
@@ -27,8 +27,8 @@
   - [AgentChatPanel.vue](./src/components/AgentChatPanel.vue), [AgentRawLogTab.vue](./src/components/AgentRawLogTab.vue): 상향 `wheel`/`touchmove` 시 즉시 하단 고정 해제, 바닥 판정 임계값 축소(`36px` -> `8px`), `AgentRawLogTab.vue` 하단 고정 가드 추가 및 `.terminal-scroll` `overflow-anchor: none` 적용.
   - [AgentChatPanel.vue](./src/components/AgentChatPanel.vue): `watch(() => [a, b])`가 1초 SSE 스냅샷마다 새 배열 참조로 재실행되어 `visibleChatLimit`를 12로 되돌리던 원인을 `watch([() => a, () => b])` getter 배열로 수정하고 실제 에이전트·세션 전환 시에만 초기화하도록 이동.
   - [server/transcript.js](./server/transcript.js), [server/providers/codexProvider.js](./server/providers/codexProvider.js), [officeStore.js](./src/stores/officeStore.js), [src/App.vue](./src/App.vue): `readSessionMessages()`를 도구 스텝이 아닌 실제 표시 대화 메시지 기준 역방향 집계(`totalChatCount`, `hasMore`)로 개선하고 `LOAD_MORE_MESSAGES` 서버 추가 조회(+60 / 전체 최대 5000) 연동.
-- **다중 창 토큰 모달 세션 별칭·에이전트명 공유 및 `현재 경로만` 필터**:
-  - [server/bridge.js](./server/bridge.js): `office_sessions_meta*.json`을 프로젝트 루트 공용 경로로 통일(기존 `.office-profiles/*` 메타 자동 1회 마이그레이션)하고 `saveSessionAgentLabel()`·스냅샷 백필로 창 간 세션 별칭·에이전트명 일관 표시.
+- **다중 창 토큰 모달 세션 별칭·에이전트명 공유 및 동시 쓰기 충돌 방지**:
+  - [server/bridge.js](./server/bridge.js), [server/routes/taskDeskRoutes.js](./server/routes/taskDeskRoutes.js): `office_sessions_meta*.json`을 프로젝트 루트 공용 경로로 통일하고, 다중 창 동시 폴링 시 `fs.writeFileSync` truncate 충돌로 세션 별칭이 초기화되는 문제를 해결하기 위해 `readJsonStrict()`, `writeJsonAtomic()`(임시 파일 기록 후 `renameSync`), `updateSessionMetaSafe()`(쓰기 직전 최신 파일 재조회 병합·파싱 실패 시 덮어쓰기 차단) 적용. `resolveLocalDeskAgentLabel()`은 임시 탭 제목 대신 실제 서재명(`shelfName`/로스터)만 허용하고 구 `.office-profiles/*` 메타 자동 흡수 코드 제거.
   - [server/transcript.js](./server/transcript.js), [server/providers/codexProvider.js](./server/providers/codexProvider.js): `detectAgentRole()` 전 `resolvedWorkspacePath`를 선행 계산해 타 워크스페이스 세션이 현재 창 에이전트 키워드로 오매칭되지 않도록 차단.
   - [src/App.vue](./src/App.vue), [TokenUsageModal.vue](./src/components/TokenUsageModal.vue): `tokenModalData`에 `targetWorkspace` 전달 및 `현재 경로만` 체크박스 필터 추가.
 

@@ -30,6 +30,7 @@ async function handleTaskDeskRoutes(req, res, urlPath, ctx) {
     getWorkspaceRoster,
     getMappingFile,
     getSessionMetaFile,
+    updateSessionMetaSafe,
     syncAbortedExplicitState,
     broadcastSseEvent,
     broadcastSnapshot,
@@ -118,17 +119,26 @@ async function handleTaskDeskRoutes(req, res, urlPath, ctx) {
 
       // 선택 시 연결된 세션도 세션 관리함에서 보관 처리
       if (body.archiveSession && activeConvId && isValidConvId(activeConvId)) {
-        const metaFile = getSessionMetaFile(provider.id);
-        const metaMap = readJsonSafe(metaFile, {});
-        const prevMeta = metaMap[activeConvId] || {};
         const nowIso = new Date().toISOString();
-        metaMap[activeConvId] = {
-          alias: typeof prevMeta.alias === 'string' && prevMeta.alias ? prevMeta.alias : existing.title,
-          archived: true,
-          archivedAt: nowIso,
-          updatedAt: nowIso
+        const applyArchive = (metaMap) => {
+          const prevMeta = metaMap[activeConvId] || {};
+          metaMap[activeConvId] = {
+            alias: typeof prevMeta.alias === 'string' && prevMeta.alias ? prevMeta.alias : existing.title,
+            archived: true,
+            archivedAt: nowIso,
+            ...(prevMeta.agentLabel ? { agentLabel: prevMeta.agentLabel } : {}),
+            updatedAt: nowIso
+          };
+          return true;
         };
-        fs.writeFileSync(metaFile, JSON.stringify(metaMap, null, 2), 'utf8');
+        if (typeof updateSessionMetaSafe === 'function') {
+          updateSessionMetaSafe(provider.id, applyArchive);
+        } else {
+          const metaFile = getSessionMetaFile(provider.id);
+          const metaMap = readJsonSafe(metaFile, {});
+          applyArchive(metaMap);
+          fs.writeFileSync(metaFile, JSON.stringify(metaMap, null, 2), 'utf8');
+        }
       }
 
       const cleared = clearTaskDesk(tasksFile, deskId, getTargetWorkspace());
