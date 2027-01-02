@@ -1,6 +1,7 @@
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
+const zlib = require('zlib');
 const { spawn, execFile } = require('child_process');
 const {
   readJsonSafe,
@@ -21,7 +22,7 @@ const HANDOVER_SCAN_BYTES = 2 * 1024 * 1024;
 const TOKEN_FULL_SCAN_LIMIT_BYTES = 16 * 1024 * 1024;
 const SANDBOX_MODES = ['read-only', 'workspace-write', 'full-auto'];
 const EFFORT_LEVELS = ['auto', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'];
-const UUID_SUFFIX_RE = /([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.jsonl$/i;
+const UUID_SUFFIX_RE = /([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.jsonl(?:\.zst)?$/i;
 
 const FALLBACK_CODEX_MODELS = [
   { id: 'gpt-6-luna', label: 'GPT-6-Luna', defaultEffort: 'medium' },
@@ -182,6 +183,102 @@ function readCodexThreadTitles() {
  * @param {Number} depth
  * @param {Array<Object>} out
  */
+/**
+ * Codex rollout 파일(.jsonl / .jsonl.zst) 여부 확인
+ * @param {String} fileName
+ * @return {Boolean}
+ */
+function isRolloutFileName(fileName) {
+  return typeof fileName === 'string' && (fileName.endsWith('.jsonl') || fileName.endsWith('.jsonl.zst'));
+}
+
+/**
+ * 평문(.jsonl) 및 Zstandard 압축(.jsonl.zst) rollout 전체 UTF-8 텍스트 읽기
+ * @param {String} filePath
+ * @return {String}
+ */
+function readRolloutUtf8(filePath) {
+  if (!filePath) return '';
+  if (filePath.endsWith('.zst')) {
+    if (typeof zlib.zstdDecompressSync !== 'function') return '';
+    return zlib.zstdDecompressSync(fs.readFileSync(filePath)).toString('utf8');
+  }
+  return fs.readFileSync(filePath, 'utf8');
+}
+
+/**
+ * rollout 파일 앞부분(최대 maxBytes) UTF-8 텍스트 읽기
+ * @param {String} filePath
+ * @param {Number} maxBytes
+ * @return {String}
+ */
+function readRolloutHeadText(filePath, maxBytes = 128 * 1024) {
+  if (filePath.endsWith('.zst')) {
+    return readRolloutUtf8(filePath).slice(0, maxBytes);
+  }
+  const fd = fs.openSync(filePath, 'r');
+  try {
+    const readLen = Math.min(maxBytes, fs.fstatSync(fd).size);
+    const buf = Buffer.alloc(readLen);
+    fs.readSync(fd, buf, 0, buf.length, 0);
+    return buf.toString('utf8');
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
+/**
+ * rollout 파일의 head(128KB) / tail(256KB) 텍스트 읽기 (.jsonl / .jsonl.zst 공용)
+ * @param {String} filePath
+ * @param {Number} fileSize
+ * @return {Object}
+ */
+function readRolloutHeadAndTail(filePath, fileSize) {
+  if (filePath.endsWith('.zst')) {
+    const text = readRolloutUtf8(filePath);
+    if (text.length <= 384 * 1024) {
+      return { headText: text, tailText: text };
+    }
+    const headText = text.slice(0, 128 * 1024);
+    let tailText = text.slice(-256 * 1024);
+    const nl = tailText.indexOf('\n');
+    if (nl !== -1) tailText = tailText.slice(nl + 1);
+    return { headText, tailText };
+  }
+  return readHeadAndTail(filePath, fileSize);
+}
+
+/**
+ * rollout 파일의 끝부분(최대 maxBytes) UTF-8 텍스트 읽기 (.jsonl / .jsonl.zst 공용)
+ * @param {String} filePath
+ * @param {Number} fileSize
+ * @param {Number} maxBytes
+ * @return {String}
+ */
+function readRolloutTailText(filePath, fileSize, maxBytes = HANDOVER_SCAN_BYTES) {
+  if (filePath.endsWith('.zst')) {
+    const text = readRolloutUtf8(filePath);
+    if (text.length <= maxBytes) return text;
+    const sliced = text.slice(-maxBytes);
+    const nl = sliced.indexOf('\n');
+    return nl !== -1 ? sliced.slice(nl + 1) : sliced;
+  }
+  const scanSize = Math.min(fileSize, maxBytes);
+  const fd = fs.openSync(filePath, 'r');
+  try {
+    const buf = Buffer.alloc(scanSize);
+    fs.readSync(fd, buf, 0, scanSize, fileSize - scanSize);
+    let rawChunk = buf.toString('utf8');
+    if (fileSize > scanSize) {
+      const nl = rawChunk.indexOf('\n');
+      if (nl !== -1) rawChunk = rawChunk.slice(nl + 1);
+    }
+    return rawChunk;
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
 function collectSessionFiles(dir, depth = 0, out = []) {
   if (depth > 4 || !fs.existsSync(dir)) return out;
   let entries;
@@ -195,7 +292,7 @@ function collectSessionFiles(dir, depth = 0, out = []) {
     const full = path.join(dir, ent.name);
     if (ent.isDirectory()) {
       collectSessionFiles(full, depth + 1, out);
-    } else if (ent.isFile() && ent.name.endsWith('.jsonl')) {
+    } else if (ent.isFile() && isRolloutFileName(ent.name)) {
       try {
         const stat = fs.statSync(full);
         out.push({ fullPath: full, name: ent.name, stat });
@@ -221,27 +318,20 @@ function readCodexSessionHeader(filePath, fileName) {
   let cliVersion = '';
   let startedAtIso = null;
   try {
-    const fd = fs.openSync(filePath, 'r');
-    try {
-      const readLen = Math.min(128 * 1024, fs.fstatSync(fd).size);
-      const buf = Buffer.alloc(readLen);
-      fs.readSync(fd, buf, 0, buf.length, 0);
-      const lines = parseJsonLines(buf.toString('utf8'));
-      for (let i = 0; i < Math.min(lines.length, 8); i++) {
-        const item = lines[i];
-        if (!startedAtIso && item && item.timestamp) {
-          startedAtIso = item.timestamp;
-        }
-        if (item.type === 'session_meta' && item.payload) {
-          if (!convId && typeof item.payload.id === 'string') convId = item.payload.id.trim();
-          if (typeof item.payload.cwd === 'string') cwd = item.payload.cwd.trim();
-          if (typeof item.payload.cli_version === 'string') cliVersion = item.payload.cli_version.trim();
-          if (typeof item.payload.timestamp === 'string') startedAtIso = item.payload.timestamp.trim();
-          break;
-        }
+    const headText = readRolloutHeadText(filePath, 128 * 1024);
+    const lines = parseJsonLines(headText);
+    for (let i = 0; i < Math.min(lines.length, 8); i++) {
+      const item = lines[i];
+      if (!startedAtIso && item && item.timestamp) {
+        startedAtIso = item.timestamp;
       }
-    } finally {
-      fs.closeSync(fd);
+      if (item.type === 'session_meta' && item.payload) {
+        if (!convId && typeof item.payload.id === 'string') convId = item.payload.id.trim();
+        if (typeof item.payload.cwd === 'string') cwd = item.payload.cwd.trim();
+        if (typeof item.payload.cli_version === 'string') cliVersion = item.payload.cli_version.trim();
+        if (typeof item.payload.timestamp === 'string') startedAtIso = item.payload.timestamp.trim();
+        break;
+      }
     }
   } catch (_) {}
 
@@ -839,7 +929,7 @@ function scanSessions(sessionCache, manualMapping, activeAgents) {
       }
     } else {
       try {
-        const { headText, tailText } = readHeadAndTail(f.fullPath, f.stat.size);
+        const { headText, tailText } = readRolloutHeadAndTail(f.fullPath, f.stat.size);
         analyzed = analyzeCodexSessionActivity(
           convId,
           f.stat,
@@ -878,7 +968,7 @@ function readSessionMessages(convId, limit = 150) {
   }
 
   const stat = fs.statSync(filePath);
-  const items = parseJsonLines(fs.readFileSync(filePath, 'utf8'));
+  const items = parseJsonLines(readRolloutUtf8(filePath));
   const sessionUsage = summarizeCodexTokens(items, false, null, stat.mtimeMs);
   const messages = [];
   let pendingTools = [];
@@ -1407,21 +1497,7 @@ function generateHandoverDocument({ agentId, ruleAgentId, convId, targetWorkspac
   }
   const stat = fs.statSync(filePath);
   const fileSizeMB = Number((stat.size / (1024 * 1024)).toFixed(2));
-
-  const scanSize = Math.min(stat.size, HANDOVER_SCAN_BYTES);
-  const fd = fs.openSync(filePath, 'r');
-  let rawChunk = '';
-  try {
-    const buf = Buffer.alloc(scanSize);
-    fs.readSync(fd, buf, 0, scanSize, stat.size - scanSize);
-    rawChunk = buf.toString('utf8');
-    if (stat.size > scanSize) {
-      const nl = rawChunk.indexOf('\n');
-      if (nl !== -1) rawChunk = rawChunk.slice(nl + 1);
-    }
-  } finally {
-    fs.closeSync(fd);
-  }
+  const rawChunk = readRolloutTailText(filePath, stat.size, HANDOVER_SCAN_BYTES);
 
   const items = parseJsonLines(rawChunk);
   const userPrompts = [];
